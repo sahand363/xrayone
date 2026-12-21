@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en" dir="ltr"{{if .Pal}} data-pal="{{.Pal}}"{{end}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>{{.T.title}} · {{.Name}}</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2Ij4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYmciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMWQxZjI2Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMGMwZDExIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJhdSIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNlYWQ3YWUiLz48c3RvcCBvZmZzZXQ9Ii41NSIgc3RvcC1jb2xvcj0iI2M3YTg2YyIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzlkN2Y0NyIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3Qgd2lkdGg9IjI1NiIgaGVpZ2h0PSIyNTYiIHJ4PSI1OCIgZmlsbD0idXJsKCNiZykiLz4KICA8cmVjdCB4PSIxMC41IiB5PSIxMC41IiB3aWR0aD0iMjM1IiBoZWlnaHQ9IjIzNSIgcng9IjQ5IiBmaWxsPSJub25lIiBzdHJva2U9IiNjN2E4NmMiIHN0cm9rZS1vcGFjaXR5PSIuMjgiLz4KICA8cGF0aCBkPSJNNzQgNzAgTDE0OCAxODYgTTE0OCA3MCBMNzQgMTg2IiBzdHJva2U9InVybCgjYXUpIiBzdHJva2Utd2lkdGg9IjEzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMTcyIDk4IEwxODggODYgVjE4NiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ1cmwoI2F1KSIgc3Ryb2tlLXdpZHRoPSIxMSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=">
+<style>
+:root{--bg:#f5f4f0;--card:#fff;--ink:#17171a;--mut:#7b7a76;--line:#e8e6e1;--soft:#efeee9;--acc:#2f8f74;--acc2:#e0f2ec;--bad:#c94a3d;--bad2:#fbe9e6}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f0f10;--card:#18181a;--ink:#ededea;--mut:#8f8e89;--line:#26262a;--soft:#1f1f22;--acc:#5fc2a2;--acc2:#16302a;--bad:#ef7a6c;--bad2:#3a1d1a}}
+:root[data-theme=dark]{--bg:#0f0f10;--card:#18181a;--ink:#ededea;--mut:#8f8e89;--line:#26262a;--soft:#1f1f22;--acc:#5fc2a2;--acc2:#16302a;--bad:#ef7a6c;--bad2:#3a1d1a}
+/* palettes chosen in the panel (Settings, subscription page colour) */
+:root[data-pal=x1]:not([data-theme=dark]){--bg:#f7f3ea;--card:#fffdf8;--ink:#1e1b16;--mut:#857b6a;--line:#e9e0cd;--soft:#f3ecdf;--acc:#a37a38;--acc2:#f3e8d2}
+@media (prefers-color-scheme:dark){:root[data-pal=x1]:not([data-theme=light]){--bg:#0b0b0c;--card:#151516;--ink:#ededee;--mut:#8e8e94;--line:#2a2a2d;--soft:#1d1b17;--acc:#d6b278;--acc2:#2a2418}}
+:root[data-pal=x1][data-theme=dark]{--bg:#0b0b0c;--card:#151516;--ink:#ededee;--mut:#8e8e94;--line:#2a2a2d;--soft:#1d1b17;--acc:#d6b278;--acc2:#2a2418}
+:root[data-pal=x1v]:not([data-theme=dark]){--bg:#f6f4fd;--card:#fff;--ink:#1b1830;--mut:#7a7593;--line:#e6e1f5;--soft:#f1eefb;--acc:#6a45e6;--acc2:#ede5ff}
+@media (prefers-color-scheme:dark){:root[data-pal=x1v]:not([data-theme=light]){--bg:#0e0e11;--card:#17171b;--ink:#efedf7;--mut:#9592a6;--line:#2c2a38;--soft:#1c1a24;--acc:#a68bfa;--acc2:#241f3a}}
+:root[data-pal=x1v][data-theme=dark]{--bg:#0e0e11;--card:#17171b;--ink:#efedf7;--mut:#9592a6;--line:#2c2a38;--soft:#1c1a24;--acc:#a68bfa;--acc2:#241f3a}
+:root[data-pal=x1m]:not([data-theme=dark]){--bg:#f1f8f6;--card:#fff;--ink:#11201d;--mut:#6a7f7a;--line:#dceae6;--soft:#e9f5f2;--acc:#0b8a74;--acc2:#d9f3ec}
+@media (prefers-color-scheme:dark){:root[data-pal=x1m]:not([data-theme=light]){--bg:#0f1112;--card:#161a1a;--ink:#e9f3f1;--mut:#8a9d99;--line:#24302e;--soft:#18201f;--acc:#3ccfb4;--acc2:#14302b}}
+:root[data-pal=x1m][data-theme=dark]{--bg:#0f1112;--card:#161a1a;--ink:#e9f3f1;--mut:#8a9d99;--line:#24302e;--soft:#18201f;--acc:#3ccfb4;--acc2:#14302b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Vazirmatn,"Segoe UI",Tahoma,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:560px;margin:0 auto;padding:28px 16px 48px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.top .who{display:flex;flex-direction:column;min-width:0}
+.top .eyebrow{font-size:12px;color:var(--mut);letter-spacing:.04em}
+.top h1{margin:0;font-size:22px;font-weight:700;direction:ltr;unicode-bidi:plaintext;overflow-wrap:anywhere}
+.tools{display:flex;gap:6px;flex:none}
+.ic{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;height:34px;min-width:34px;padding:0 12px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin-bottom:12px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--acc);background:var(--acc2)}.pill.bad{color:var(--bad);background:var(--bad2)}
+.usage{margin:14px 0 12px}
+.under{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--mut);margin-top:8px}.under b{color:var(--ink);font-weight:600;direction:ltr;unicode-bidi:isolate}
+.big{font-size:30px;font-weight:700;letter-spacing:-.01em;direction:ltr;unicode-bidi:isolate}
+.big small{font-size:15px;font-weight:500;color:var(--mut)}
+.bar{height:8px;border-radius:99px;background:var(--soft);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:var(--acc)}
+.bar i.hot{background:var(--bad)}
+.chart-t{margin:14px 2px 6px;font-size:.85em}
+.chart{display:flex;align-items:flex-end;gap:2px;height:90px;padding-bottom:16px;position:relative}
+.chart .col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative;min-width:0}
+.chart .col i{display:block;width:100%;border-radius:3px 3px 0 0;background:var(--acc);min-height:0}
+.chart .col span{position:absolute;bottom:-15px;font-size:9px;color:var(--mut,#888)}
+.chart .col:nth-child(odd) span{visibility:hidden}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:14px}
+.stat{background:var(--soft);border-radius:14px;padding:10px 12px}
+.stat span{display:block;font-size:12px;color:var(--mut)}
+.stat b{font-weight:600;direction:ltr;unicode-bidi:isolate;font-size:14px;white-space:nowrap}.stat b.nb{direction:inherit}
+h2{font-size:13px;font-weight:600;color:var(--mut);margin:22px 4px 8px;letter-spacing:.03em}
+.muted{color:var(--mut);font-size:13px;margin:0 0 12px}
+.row{display:flex;align-items:center;gap:8px}
+.url{flex:1;min-width:0;background:var(--soft);border-radius:12px;padding:10px 12px;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;direction:ltr;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{border:0;border-radius:12px;height:40px;padding:0 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;background:var(--soft);color:var(--ink);white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.btn.pri{background:var(--ink);color:var(--card)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.qr{display:none;margin:14px auto 2px;width:220px;max-width:100%;border-radius:14px;background:#fff;padding:8px}
+.qr.on{display:block}
+.item{display:flex;align-items:center;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
+.item:first-child,.items>p+.item{border-top:0;padding-top:0}.item:last-child{padding-bottom:0}
+.item .nm{flex:1;min-width:0;font-weight:600;font-size:14px;direction:ltr;unicode-bidi:plaintext;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .btn{height:34px;padding:0 12px;font-size:12px}
+.qwrap{flex-basis:100%}
+.items{display:flex;flex-direction:column}
+.items>div{display:flex;flex-wrap:wrap}
+.app{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:12px 0;border-top:1px solid var(--line)}
+.app:first-child{border-top:0;padding-top:0}
+.app .lg{width:38px;height:38px;border-radius:11px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.app .meta{flex:1 1 150px;min-width:0}
+.app .meta b{display:block;font-size:14px}
+.app .meta span{font-size:12px;color:var(--mut)}
+.app .acts{display:flex;gap:6px;flex-wrap:wrap;margin-inline-start:auto}
+.app .btn{height:32px;font-size:12px;padding:0 10px}
+.empty{color:var(--mut);text-align:center;padding:8px 0;margin:0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--card);padding:8px 16px;border-radius:999px;font-size:13px;opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1;transform:translateX(-50%)}
+@media (max-width:420px){.big{font-size:26px}.stat{padding:9px 10px}.stat b{font-size:13px}}
+</style>
+<script nonce="{{.Nonce}}">try{var s=localStorage.getItem("xo_sub_theme");if(s)document.documentElement.dataset.theme=s}catch(e){}</script>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="who"><span class="eyebrow" data-t="title">{{.T.title}}</span><h1>{{.Name}}</h1></div>
+    <div class="tools"><span class="lang-slot"></span><button class="ic" id="theme" title="{{.T.theme}}" aria-label="{{.T.theme}}" data-ta="theme">◐</button></div>
+  </div>
+
+  <div class="card">
+    <span class="pill {{.State}}" data-t="{{.StateKey}}">{{index .T .StateKey}}</span>
+    <div class="usage"><div class="big">{{.Used}}{{if not .Unlimited}} <small>/ {{.Total}}</small>{{end}}</div></div>
+    {{if not .Unlimited}}<div class="bar"><i class="{{if ge .Pct 85}}hot{{end}}" style="width:{{.Pct}}%"></i></div>{{end}}
+    <div class="under"><span>{{if .Unlimited}}<span data-t="unlimited">{{.T.unlimited}}</span>{{else}}<b>{{.Left}}</b> <span data-t="left">{{.T.left}}</span>{{end}}</span>{{if not .Unlimited}}<span>{{.Pct}}%</span>{{end}}</div>
+    <div class="grid">
+      <div class="stat"><span><span data-t="up">{{.T.up}}</span></span><b>{{.Up}}</b></div>
+      <div class="stat"><span><span data-t="down">{{.T.down}}</span></span><b>{{.Dn}}</b></div>
+      <div class="stat"><span><span data-t="expiry">{{.T.expiry}}</span></span><b class="nb">{{if .WaitDays}}<span dir="ltr">{{.WaitDays}}</span> <span data-t="days">{{.T.days}}</span>{{else if .Never}}∞{{else if .DaysN}}<span dir="ltr">{{.DaysN}}</span> <span data-t="days">{{.T.days}}</span>{{else if .Today}}<span data-t="today">{{.T.today}}</span>{{else}}—{{end}}</b></div>
+    </div>
+    <p class="muted" style="margin:10px 2px 0">{{if .WaitDays}}<span data-t="fromFirst">{{.T.fromFirst}}</span>{{else if .Never}}<span data-t="never">{{.T.never}}</span>{{else}}<span data-t="expiry">{{.T.expiry}}</span>: <span dir="ltr">{{.Expiry}}</span>{{end}}</p>
+    {{if .ResetDate}}<p class="muted" style="margin:4px 2px 0"><span data-t="resetOn">{{.T.resetOn}}</span>: <span dir="ltr">{{.ResetDate}}</span></p>{{end}}
+    {{if .HasDaily}}<div class="chart-t muted" data-t="daily">{{.T.daily}}</div>
+    <div class="chart" dir="ltr">{{range .Daily}}<div class="col" title="{{.Tip}}"><i style="height:{{.H}}%"></i><span>{{.Label}}</span></div>{{end}}</div>{{end}}
+  </div>
+
+  {{if .Configs}}
+  <h2><span data-t="sub">{{.T.sub}}</span></h2>
+  <div class="card">
+    <p class="muted"><span data-t="subHint">{{.T.subHint}}</span></p>
+    <div class="row"><div class="url">{{.SubURL}}</div><button class="btn pri" data-copy="{{.SubURL}}"><span data-t="copy">{{.T.copy}}</span></button></div>
+    <div class="btns"><button class="btn" data-qr="subqr"><span data-t="qr">{{.T.qr}}</span></button></div>
+    <img class="qr" id="subqr" alt="QR" src="{{safeURL .SubQR}}">
+    {{if .SubAlt}}<p class="muted" style="margin-top:12px"><span data-t="subAlt">{{.T.subAlt}}</span></p>
+    {{range .SubAlt}}<div class="row"><div class="url">{{.}}</div><button class="btn" data-copy="{{.}}"><span data-t="copy">{{$.T.copy}}</span></button></div>{{end}}{{end}}
+  </div>
+
+  {{end}}
+
+  {{if .Apps}}
+  <h2><span data-t="apps">{{.T.apps}}</span></h2>
+  <div class="card">
+    {{range .Apps}}<div class="app"><div class="lg">{{slice .Name 0 1}}</div><div class="meta"><b>{{.Name}}</b><span>{{.Platforms}}</span></div><div class="acts">{{if .Import}}<a class="btn pri" href="{{safeURL .Import}}"><span data-t="add">{{$.T.add}}</span></a>{{end}}<a class="btn" href="{{.Download}}" target="_blank" rel="noopener"><span data-t="download">{{$.T.download}}</span></a>{{range .Store}}<a class="btn" href="{{.URL}}" target="_blank" rel="noopener">{{.Label}}</a>{{end}}</div></div>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if .WG}}
+  <h2><span data-t="wg">{{.T.wg}}</span></h2>
+  <div class="card items">
+    <p class="muted"><span data-t="wgHint">{{.T.wgHint}}</span></p>
+    {{range $i, $w := .WG}}<div class="item"><span class="nm">{{$w.Name}}</span><button class="btn pri" data-wg="wg{{$i}}" data-file="{{$w.File}}"><span data-t="wgFile">{{$.T.wgFile}}</span></button><button class="btn" data-qr="wq{{$i}}"><span data-t="qr">{{$.T.qr}}</span></button><textarea hidden id="wg{{$i}}">{{$w.Conf}}</textarea><div class="qwrap"><img class="qr" id="wq{{$i}}" alt="QR" src="{{safeURL $w.QR}}"></div></div>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if .Sni}}
+  <h2><span data-t="sni">{{.T.sni}}</span></h2>
+  <div class="card items">
+    <p class="muted"><span data-t="sniHint">{{.T.sniHint}}</span></p>
+    {{range .Sni}}<div class="item"><span class="nm">{{if .Name}}{{.Name}} · {{end}}<span data-t="sniDNS">{{$.T.sniDNS}}</span> <span dir="ltr">{{.IP}}</span></span><button class="btn" data-copy="{{.IP}}"><span data-t="copy">{{$.T.copy}}</span></button><a class="btn pri" href="{{safeURL .Link}}" target="_blank" rel="noopener"><span data-t="sniAct">{{$.T.sniAct}}</span></a></div>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if .Configs}}
+  <h2><span data-t="configs">{{.T.configs}}</span></h2>
+  <div class="card items">
+    {{range $i, $c := .Configs}}<div class="item"><span class="nm">{{$c.Name}}</span><button class="btn" data-copy="{{$c.Link}}"><span data-t="copy">{{$.T.copy}}</span></button><button class="btn" data-qr="cq{{$i}}"><span data-t="qr">{{$.T.qr}}</span></button><div class="qwrap"><img class="qr" id="cq{{$i}}" alt="QR" src="{{safeURL $c.QR}}"></div></div>
+    {{end}}
+  </div>
+  {{end}}
+
+  {{if not (or .Configs .WG)}}<div class="card"><p class="empty"><span data-t="none">{{.T.none}}</span></p></div>{{end}}
+</div>
+<div class="toast" id="toast" data-t="copied">{{.T.copied}}</div>
+<script nonce="{{.Nonce}}">{{.PickJS}}</script>
+<script nonce="{{.Nonce}}">
+(function(){
+  var L={{.LangsJS}},T={{.I18NJS}},name={{.Name}},k2="xo_sub_lang",cur="en";
+  try{cur=localStorage.getItem(k2)||new URLSearchParams(location.search).get("lang")||"en"}catch(e){}
+  if(!T[cur])cur="en";
+  function tr(k){return(T[cur]&&T[cur][k])||T.en[k]||k}
+  var pick;
+  function apply(){
+    var m=L.filter(function(l){return l[0]===cur})[0]||L[0],r=document.documentElement;
+    r.lang=cur;r.dir=m[3]?"rtl":"ltr";document.title=tr("title")+" · "+name;
+    document.querySelectorAll("[data-t]").forEach(function(e){e.textContent=tr(e.dataset.t)});
+    document.querySelectorAll("[data-ta]").forEach(function(e){e.title=tr(e.dataset.ta);e.setAttribute("aria-label",tr(e.dataset.ta))});
+    if(pick)pick.set(cur,tr("langT"),tr("langQ"));
+  }
+  pick=XOLang.mount(document.querySelector(".lang-slot"),L,cur,function(l){cur=l;try{localStorage.setItem(k2,l)}catch(e){}apply()},tr("langT"));
+  apply();
+})();
+</script>
+<script nonce="{{.Nonce}}">
+(function(){
+  var r=document.documentElement,k="xo_sub_theme";
+  document.getElementById("theme").onclick=function(){var d=r.dataset.theme||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");r.dataset.theme=d==="dark"?"light":"dark";localStorage.setItem(k,r.dataset.theme)};
+  var t=document.getElementById("toast"),tm;
+  function toast(){t.classList.add("on");clearTimeout(tm);tm=setTimeout(function(){t.classList.remove("on")},1400)}
+  function copy(v){if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(v).then(toast)}else{var a=document.createElement("textarea");a.value=v;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast()}catch(e){}a.remove()}}
+  document.addEventListener("click",function(e){
+    var b=e.target.closest("[data-copy]");if(b){copy(b.dataset.copy);return}
+    b=e.target.closest("[data-qr]");if(b){document.getElementById(b.dataset.qr).classList.toggle("on");return}
+    b=e.target.closest("[data-wg]");if(b){var c=document.getElementById(b.dataset.wg).value,a=document.createElement("a");a.href=URL.createObjectURL(new Blob([c],{type:"text/plain"}));a.download=b.dataset.file;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000)}
+  });
+})();
+</script>
+</body>
+</html>
