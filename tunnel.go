@@ -1575,7 +1575,10 @@ func (a *App) handleBeat(w http.ResponseWriter, r *http.Request) {
 		}
 		s.LastSeen = time.Now().Unix()
 		if ip := net.ParseIP(strings.TrimSpace(req.PublicIP)); ip != nil {
-			s.PublicIP = ip.String()
+			// never trade a known IPv4 for an IPv6: links and GRE need IPv4
+			if old := net.ParseIP(s.PublicIP); ip.To4() != nil || old == nil || old.To4() == nil {
+				s.PublicIP = ip.String()
+			}
 		}
 		s.AgentVer, s.XrayOK, s.XrayErr, s.Applied = req.Version, req.XrayOK, trimTo(req.XrayErr, 400), req.Applied
 		if v := strings.TrimSpace(req.XrayVer); reClientVer.MatchString(v) {

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -86,18 +88,39 @@ func suggestPort() int {
 	return 0
 }
 
+// publicIP gives this server's public address for links and tunnels.
+// IPv4 comes first: a dual-stack server must not hand out its IPv6, which
+// most users in Iran cannot reach. IPv6 is used only when there is no IPv4.
 func publicIP() string {
-	c := &http.Client{Timeout: 5 * time.Second}
-	for _, u := range []string{"https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"} {
+	if ip := lookupPublicIP("tcp4"); ip != "" {
+		return ip
+	}
+	return lookupPublicIP("tcp")
+}
+
+func lookupPublicIP(network string) string {
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	c := &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return d.DialContext(ctx, network, addr)
+		},
+	}}
+	for _, u := range []string{"https://api.ipify.org", "https://ipv4.icanhazip.com", "https://ifconfig.me/ip", "https://icanhazip.com"} {
 		resp, err := c.Get(u)
 		if err != nil {
 			continue
 		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
 		resp.Body.Close()
-		if ip := strings.TrimSpace(string(b)); ip != "" && resp.StatusCode == 200 {
-			return ip
+		ip := net.ParseIP(strings.TrimSpace(string(b)))
+		if ip == nil || resp.StatusCode != 200 {
+			continue
 		}
+		if network == "tcp4" && ip.To4() == nil {
+			continue
+		}
+		return ip.String()
 	}
 	return ""
 }
