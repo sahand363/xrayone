@@ -356,7 +356,7 @@
  "panel.peAskKcp": "Middle servers with the mKCP tunnel reconnect on the new port {p} (a few seconds of drop for inbounds pinned to it). Continue?",
  "panel.dtPortK": "mKCP port (UDP)",
  "panel.spTest": "⏱ Test",
- "panel.spTitle": "Ping and speed through this exact path between this server and the middle server (about 48 MB of traffic at most)",
+ "panel.spTitle": "Ping and speed through this exact path between this server and the middle server (up to ~150 MB of traffic)",
  "panel.spQueued": "Waiting for the middle server…",
  "panel.spRunning": "Testing… (about 15 s)",
  "panel.spUpd": "To test, update the middle server's agent (version {v})",
@@ -565,5 +565,11 @@
  "panel.bbrNow": "Now: {cc} · queue: {q}",
  "panel.bbrBtn": "Turn on BBR",
  "panel.bbrNo": "This kernel has no BBR (it needs kernel 4.9 or newer).",
- "panel.bbrAsk": "Turn on BBR with the fq queue on this server? It applies at once and stays after reboots; open connections are not cut."
+ "panel.bbrAsk": "Turn on BBR with the fq queue on this server? It applies at once and stays after reboots; open connections are not cut.",
+ "panel.spFastest": "🏆 Fastest",
+ "panel.spRank": "#{n}",
+ "panel.spAll": "⏱ Test all",
+ "panel.spAllTitle": "Test every method on this middle server one after another (about 15 s each, up to ~150 MB of traffic each). Runs on the server: you can close the page.",
+ "panel.spAllRun": "Testing all methods… now {m}, {n} left",
+ "panel.spAllStarted": "Test all started: results appear on the cards as each finishes."
 }

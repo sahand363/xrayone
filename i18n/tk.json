@@ -356,7 +356,7 @@
  "panel.peAskKcp": "mKCP tunelli aralyk serwerler täze {p} portunda täzeden birigýär (oňa berkidilen girişler üçin birnäçe sekunt kesilme). Dowam etmelimi?",
  "panel.dtPortK": "mKCP porty (UDP)",
  "panel.spTest": "⏱ Synag",
- "panel.spTitle": "Bu serwer bilen aralyk serweriň arasyndaky şu ýol arkaly ping we tizlik (iň köp takmynan 48 MB trafik)",
+ "panel.spTitle": "Bu serwer bilen aralyk serweriň arasyndaky ýoldan ping we tizlik (~150 MB çenli trafik)",
  "panel.spQueued": "Aralyk serwere garaşylýar…",
  "panel.spRunning": "Synag edilýär… (takmynan 15 s)",
  "panel.spUpd": "Synag etmek üçin aralyk serweriň agentini täzeläň ({v} wersiýa)",
@@ -565,5 +565,11 @@
  "panel.bbrNow": "Häzir: {cc} · nobat: {q}",
  "panel.bbrBtn": "BBR-i aç",
  "panel.bbrNo": "Bu ýadroda BBR ýok (4.9 ýa-da täze ýadro gerek).",
- "panel.bbrAsk": "Bu serwerde fq nobaty bilen BBR açylsynmy? Derrew ulanylýar we täzeden başlanandan soň hem galýar; açyk birikmeler kesilmeýär."
+ "panel.bbrAsk": "Bu serwerde fq nobaty bilen BBR açylsynmy? Derrew ulanylýar we täzeden başlanandan soň hem galýar; açyk birikmeler kesilmeýär.",
+ "panel.spFastest": "🏆 Iň çalt",
+ "panel.spRank": "{n}-nji",
+ "panel.spAll": "⏱ Hemmesini barla",
+ "panel.spAllTitle": "Bu aralyk serweriň ähli usullaryny yzly-yzyna barlaýar (her biri ~15 s, ~150 MB çenli). Serwerde işleýär: sahypany ýapyp bilersiňiz.",
+ "panel.spAllRun": "Hemmesi barlanýar… häzir {m}, {n} galdy",
+ "panel.spAllStarted": "Umumy barlag başlady: netijeler kartlarda görüner."
 }

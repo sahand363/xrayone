@@ -249,6 +249,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/snapshot/offer", a.api(a.handleSnapOffer))
 	mux.HandleFunc("DELETE /api/snapshot/offer", a.api(a.handleSnapOffer))
 	mux.HandleFunc("POST /api/tunnels/{id}/speed", a.api(a.handleSpeedTest))
+	mux.HandleFunc("POST /api/tunnels/{id}/speedall", a.api(a.handleSpeedAll))
 	mux.HandleFunc("GET /api/agent/t/ping", a.handleTestPing)
 	mux.HandleFunc("GET /api/agent/t/dl", a.handleTestDown)
 	mux.HandleFunc("POST /api/agent/t/ul", a.handleTestUp)

@@ -1458,6 +1458,7 @@ function renderTunnels() {
         <div class="actions">
           ${s.host ? `<button class="btn small primary" data-tn="deploy" data-i="${i}">${t("tnDeploy")}</button>` : ""}
           <button class="btn small" data-tn="test" data-i="${i}">${t("tnTest")}</button>
+          ${tunnelData.ready && s.agentVer && !versionLess(s.agentVer, tunnelData.testVer || "0.7.0") ? `<button class="btn small" data-tn="speedall" data-i="${i}" title="${esc(t("spAllTitle"))}" ${!s.online || spActiveOn(s) || (s.speedAll && s.speedAll.length) ? "disabled" : ""}>${t("spAll")}</button>` : ""}
           <button class="btn small" data-tn="join" data-i="${i}">${t("tnNewCmd")}</button>
           <button class="btn small danger" data-tn="del" data-i="${i}">${t("del")}</button>
         </div>
@@ -1466,6 +1467,7 @@ function renderTunnels() {
       ${methodCards(s, i)}
       ${revBlock(s, i)}
       ${s.methodErr ? `<p class="err">${esc(t("mBack").replace("{x}", s.methodErr))}</p>` : ""}
+      ${s.speedAll && s.speedAll.length ? `<p class="muted small">${esc(t("spAllRun").replace("{m}", mName(s.speedAll[0])).replace("{n}", s.speedAll.length))}</p>` : ""}
       ${tnTestRes[s.id] ? `<p class="${tnTestRes[s.id].ok ? "okmsg" : "err"}">${esc(tnTestRes[s.id].text)}</p>` : ""}
       ${s.lastFail ? `<p class="muted small">${t("tnLastFail")}: ${esc(s.failAt ? ago(Math.max(0, Math.round(now - s.failAt))) + " " + t("tnAgo") : "")} · ${t("tnFails").replace("{n}", s.fails || 0)} · <span class="mono">${esc(s.lastFail)}</span></p>` : ""}
       ${s.xrayErr ? `<p class="err">${t("tnXrayErr")}: ${esc(s.xrayErr)}</p>` : ""}
@@ -1705,7 +1707,21 @@ function methodCards(s, i) {
   }).join("")}</div>`;
 }
 // manual test of one card's path: ping + speed, run by the middle server
-const spActive = () => (tunnelData?.servers || []).some((s) => Object.values(s.speed || {}).some((x) => x.state === "queued" || x.state === "running"));
+const spActive = () => (tunnelData?.servers || []).some((s) => (s.speedAll && s.speedAll.length) || Object.values(s.speed || {}).some((x) => x.state === "queued" || x.state === "running"));
+// rank of each card's last test on a middle server: fresh (24 h) results only,
+// most download first; within 5% the lower ping wins
+function spRanks(s) {
+  const now = Date.now() / 1000, fresh = (v) => v && v.done && now - v.done < 86400;
+  const ok = Object.entries(s.speed || {}).filter(([, v]) => fresh(v) && v.state === "done" && v.res && v.res.down > 0);
+  ok.sort(([, a], [, b]) => {
+    const x = a.res.down, y = b.res.down;
+    return Math.abs(x - y) <= 0.05 * Math.max(x, y) ? a.res.ms - b.res.ms : y - x;
+  });
+  const out = {};
+  ok.forEach(([k], n) => { out[k] = n + 1; });
+  for (const [k, v] of Object.entries(s.speed || {})) if (!fresh(v)) out[k] = "old";
+  return out;
+}
 function spButton(s, i, k) {
   const old = !s.agentVer || versionLess(s.agentVer, k === "wg" ? tunnelData.wgTestVer || "0.8.0" : tunnelData.testVer || "0.7.0");
   const cur = (s.speed || {})[k], busy = cur && (cur.state === "queued" || cur.state === "running");
@@ -1714,17 +1730,19 @@ function spButton(s, i, k) {
 }
 const spActiveOn = (s) => Object.values(s.speed || {}).some((x) => x.state === "queued" || x.state === "running");
 function spLine(s, k) {
-  const v = (s.speed || {})[k];
+  const v = (s.speed || {})[k], rank = spRanks(s)[k];
   if (!s.agentVer || versionLess(s.agentVer, tunnelData.testVer || "0.7.0")) return s.lastSeen ? `<small class="spres muted">${esc(t("spUpd").replace("{v}", tunnelData.testVer || "0.7.0"))}</small>` : "";
   if (!v) return "";
   if (v.state === "queued") return `<small class="spres muted">${t("spQueued")}</small>`;
   if (v.state === "running") return `<small class="spres muted">${t("spRunning")}</small>`;
   const when = v.done ? ago(Math.max(0, Math.round(Date.now() / 1000 - v.done))) + " " + t("tnAgo") : "";
-  if (v.state === "failed" || !v.res) return `<small class="spres err" dir="auto">${esc(t("spFail").replace("{e}", v.err || "?"))} · ${esc(when)}</small>`;
+  if (v.state === "failed" || !v.res) return `<small class="spres err${rank === "old" ? " old" : " rfail"}" dir="auto">${esc(t("spFail").replace("{e}", v.err || "?"))} · ${esc(when)}</small>`;
   const r = v.res, num = (x) => (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10).toString();
   const tip = [t("spPing").replace("{ms}", num(r.ms)).replace("{min}", num(r.min)).replace("{max}", num(r.max)).replace("{j}", num(r.jitter)), r.dlErr, r.ulErr, r.err].filter(Boolean).join(" · ");
   const dl = r.down ? "↓ " + num(r.down) : "↓ ✕", ul = r.up ? "↑ " + num(r.up) : "↑ ✕";
-  return `<small class="spres ok" title="${esc(tip)}"><span>${t("spPingL")} <bdi dir="ltr" class="mono">${num(r.ms)} ms</bdi></span>
+  const rc = rank === "old" ? " old" : rank === 1 ? " r1" : rank === 2 || rank === 3 ? " r2" : "";
+  const badge = rank === 1 ? `<b class="spbadge">${t("spFastest")}</b>` : rank === 2 || rank === 3 ? `<b class="spbadge">${t("spRank").replace("{n}", rank)}</b>` : "";
+  return `<small class="spres ok${rc}" title="${esc(tip)}">${badge}<span>${t("spPingL")} <bdi dir="ltr" class="mono">${num(r.ms)} ms</bdi></span>
     <bdi dir="ltr" class="mono">${num(r.min)}–${num(r.max)} ms · ±${num(r.jitter)}</bdi>
     <bdi dir="ltr" class="mono">${dl}  ${ul} Mbps</bdi><span class="muted">${esc(when)}</span></small>`;
 }
@@ -1800,7 +1818,10 @@ $("#tunnelList").addEventListener("click", guard(async (e) => {
     await api("POST", "api/tunnels/" + s.id + "/revports", b.dataset.tn === "rpauto" ? { auto: true } : { r: v("R"), w: v("W"), x: v("X") });
     toast(t("done")); loadTunnels();
   } else if (b.dataset.tn === "deploy") openDeploy(s);
-  else if (b.dataset.tn === "test") {
+  else if (b.dataset.tn === "speedall") {
+    await api("POST", "api/tunnels/" + s.id + "/speedall");
+    toast(t("spAllStarted")); loadTunnels();
+  } else if (b.dataset.tn === "test") {
     tnTestRes[s.id] = { ok: true, text: t("tnTesting") }; renderTunnels();
     try {
       const r = await api("POST", "api/tunnels/" + s.id + "/test");

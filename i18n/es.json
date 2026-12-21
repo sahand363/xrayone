@@ -356,7 +356,7 @@
  "panel.peAskKcp": "Los servidores intermedios con túnel mKCP se reconectarán en el nuevo puerto {p} (unos segundos de corte para las entradas asignadas). ¿Continuar?",
  "panel.dtPortK": "Puerto mKCP (UDP)",
  "panel.spTest": "⏱ Probar",
- "panel.spTitle": "Ping y velocidad por esta misma ruta entre este servidor y el servidor intermedio (como máximo unos 48 MB de tráfico)",
+ "panel.spTitle": "Ping y velocidad por esta ruta entre este servidor y el intermedio (hasta ~150 MB de tráfico)",
  "panel.spQueued": "Esperando al servidor intermedio…",
  "panel.spRunning": "Probando… (unos 15 s)",
  "panel.spUpd": "Para probar, actualice el agente del servidor intermedio (versión {v})",
@@ -565,5 +565,11 @@
  "panel.bbrNow": "Ahora: {cc} · cola: {q}",
  "panel.bbrBtn": "Activar BBR",
  "panel.bbrNo": "Este kernel no tiene BBR (necesita kernel 4.9 o posterior).",
- "panel.bbrAsk": "¿Activar BBR con la cola fq en este servidor? Se aplica al instante y se mantiene tras reiniciar; no corta conexiones abiertas."
+ "panel.bbrAsk": "¿Activar BBR con la cola fq en este servidor? Se aplica al instante y se mantiene tras reiniciar; no corta conexiones abiertas.",
+ "panel.spFastest": "🏆 El más rápido",
+ "panel.spRank": "N.º {n}",
+ "panel.spAll": "⏱ Probar todos",
+ "panel.spAllTitle": "Prueba todos los métodos de este servidor intermedio uno tras otro (unos 15 s cada uno, hasta ~150 MB). Se ejecuta en el servidor: puedes cerrar la página.",
+ "panel.spAllRun": "Probando todos… ahora {m}, quedan {n}",
+ "panel.spAllStarted": "Prueba de todos iniciada: los resultados aparecen en cada tarjeta al terminar."
 }

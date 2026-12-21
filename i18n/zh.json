@@ -356,7 +356,7 @@
  "panel.peAskKcp": "使用 mKCP 隧道的中转服务器将在新端口 {p} 上重连（绑定到它的入站会中断几秒）。是否继续？",
  "panel.dtPortK": "mKCP 端口（UDP）",
  "panel.spTest": "⏱ 测速",
- "panel.spTitle": "测试本服务器与中转服务器之间这条路径的延迟和速度（最多消耗约 48 MB 流量）",
+ "panel.spTitle": "经此路径在本服务器与中转服务器之间测试延迟和速度（最多约 150 MB 流量）",
  "panel.spQueued": "正在等待中转服务器…",
  "panel.spRunning": "测试中…（约 15 秒）",
  "panel.spUpd": "如需测试，请更新中转服务器的代理程序（版本 {v}）",
@@ -565,5 +565,11 @@
  "panel.bbrNow": "当前：{cc} · 队列：{q}",
  "panel.bbrBtn": "开启 BBR",
  "panel.bbrNo": "此内核没有 BBR（需要 4.9 或更新的内核）。",
- "panel.bbrAsk": "在本服务器开启 BBR（fq 队列）？立即生效，重启后保留；不会中断现有连接。"
+ "panel.bbrAsk": "在本服务器开启 BBR（fq 队列）？立即生效，重启后保留；不会中断现有连接。",
+ "panel.spFastest": "🏆 最快",
+ "panel.spRank": "第 {n}",
+ "panel.spAll": "⏱ 全部测试",
+ "panel.spAllTitle": "依次测试此中转服务器上的所有方式（每个约 15 秒，最多约 150 MB 流量）。在服务器上运行：可以关闭页面。",
+ "panel.spAllRun": "正在全部测试… 当前 {m}，剩余 {n}",
+ "panel.spAllStarted": "已开始全部测试：每项完成后结果显示在卡片上。"
 }

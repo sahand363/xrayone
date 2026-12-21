@@ -247,6 +247,13 @@ img,canvas,svg,input,select,textarea,pre{max-width:100%}
 .dcard .dbtns .btn{margin-top:.25rem}
 .spres{display:flex;flex-direction:column;gap:.05rem;font-size:.74rem!important;line-height:1.35;opacity:1!important;cursor:text}
 .spres.ok span:first-child{font-weight:600}
+.spres.ok>.spbadge+span{font-weight:600}
+.spres.r1,.spres.r2,.spres.rfail{padding:.25rem .4rem;border-radius:6px;margin-inline-start:-.4rem}
+.spres.r1{background:rgba(39,174,96,.14);color:#27ae60}
+.spres.r2{background:rgba(230,150,30,.14);color:#d9891a}
+.spres.rfail{background:rgba(231,76,60,.12)}
+.spres.old{opacity:.45!important}
+.spbadge{font-size:.72rem;font-weight:700}
 .mcard .pool{display:flex;align-items:center;gap:.3rem;font-size:12px;cursor:pointer;margin:.15rem 0}
 .mcard .pool input{margin:0}
 .mcard.out{opacity:.55}

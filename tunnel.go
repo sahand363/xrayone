@@ -1005,12 +1005,13 @@ func (a *App) relaysFor(id string) []Relay {
 
 type tunnelView struct {
 	TunnelServer
-	Online  bool                 `json:"online"`
-	Command string               `json:"command,omitempty"`
-	Inbound []string             `json:"inbounds"`
-	Remove  string               `json:"remove"`
-	Ports   map[string]int       `json:"ports"` // inbound id -> chosen port on the middle server (0 = same)
-	Speed   map[string]speedView `json:"speed"` // last speed test per card (wss, xhttp, reality, wg, kcp)
+	Online   bool                 `json:"online"`
+	Command  string               `json:"command,omitempty"`
+	Inbound  []string             `json:"inbounds"`
+	Remove   string               `json:"remove"`
+	Ports    map[string]int       `json:"ports"`              // inbound id -> chosen port on the middle server (0 = same)
+	Speed    map[string]speedView `json:"speed"`              // last speed test per card (wss, xhttp, reality, wg, kcp)
+	SpeedAll []string             `json:"speedAll,omitempty"` // methods "Test all" still has to run
 	// methods it can run (agent and Xray new enough)
 	Capable map[string]bool   `json:"capable"`
 	CMain   map[string]string `json:"cmain"` // this server's end of each carrier: error, "" ok
@@ -1045,6 +1046,7 @@ func (a *App) handleTunnels(w http.ResponseWriter, r *http.Request) {
 		v.CMain = carrierStatusOf(s.ID)
 		v.WGKey, v.WGPub, v.WGTKey, v.WGTPub, v.Ded, v.SSHKeyStart = "", "", "", "", nil, ""
 		v.Speed = speeds.view(s.ID)
+		v.SpeedAll = speeds.allLeft(s.ID)
 		out = append(out, v)
 	}
 	writeJSONResp(w, 200, map[string]any{"servers": out, "port": set.Port, "domain": a.store.Cfg.Domain,

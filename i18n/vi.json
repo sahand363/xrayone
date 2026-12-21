@@ -356,7 +356,7 @@
  "panel.peAskKcp": "Các máy chủ trung gian dùng đường hầm mKCP sẽ kết nối lại trên cổng mới {p} (các inbound gắn với nó gián đoạn vài giây). Tiếp tục?",
  "panel.dtPortK": "Cổng mKCP (UDP)",
  "panel.spTest": "⏱ Kiểm tra",
- "panel.spTitle": "Ping và tốc độ qua đúng đường này giữa máy chủ này và máy chủ trung gian (tối đa khoảng 48 MB lưu lượng)",
+ "panel.spTitle": "Ping và tốc độ qua đúng đường này giữa máy chủ này và máy chủ trung gian (tối đa ~150 MB)",
  "panel.spQueued": "Đang chờ máy chủ trung gian…",
  "panel.spRunning": "Đang kiểm tra… (khoảng 15 giây)",
  "panel.spUpd": "Để kiểm tra, hãy cập nhật agent của máy chủ trung gian (phiên bản {v})",
@@ -565,5 +565,11 @@
  "panel.bbrNow": "Hiện tại: {cc} · hàng đợi: {q}",
  "panel.bbrBtn": "Bật BBR",
  "panel.bbrNo": "Kernel này không có BBR (cần kernel 4.9 trở lên).",
- "panel.bbrAsk": "Bật BBR với hàng đợi fq trên máy chủ này? Áp dụng ngay và giữ sau khi khởi động lại; không cắt các kết nối đang mở."
+ "panel.bbrAsk": "Bật BBR với hàng đợi fq trên máy chủ này? Áp dụng ngay và giữ sau khi khởi động lại; không cắt các kết nối đang mở.",
+ "panel.spFastest": "🏆 Nhanh nhất",
+ "panel.spRank": "Hạng {n}",
+ "panel.spAll": "⏱ Kiểm tra tất cả",
+ "panel.spAllTitle": "Kiểm tra lần lượt mọi phương thức trên máy chủ trung gian này (mỗi cái ~15 giây, tối đa ~150 MB). Chạy trên máy chủ: bạn có thể đóng trang.",
+ "panel.spAllRun": "Đang kiểm tra tất cả… hiện tại {m}, còn {n}",
+ "panel.spAllStarted": "Đã bắt đầu kiểm tra tất cả: kết quả hiện trên từng thẻ khi xong."
 }

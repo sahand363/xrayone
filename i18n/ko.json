@@ -356,7 +356,7 @@
  "panel.peAskKcp": "mKCP 터널을 사용하는 중계 서버가 새 포트 {p}로 다시 연결됩니다(고정된 인바운드는 몇 초간 끊김). 계속하시겠습니까?",
  "panel.dtPortK": "mKCP 포트(UDP)",
  "panel.spTest": "⏱ 테스트",
- "panel.spTitle": "이 서버와 중계 서버 간 바로 이 경로의 핑과 속도(최대 약 48 MB 트래픽 사용)",
+ "panel.spTitle": "이 서버와 중간 서버 사이 이 경로의 핑과 속도(최대 약 150MB 트래픽)",
  "panel.spQueued": "중계 서버를 기다리는 중…",
  "panel.spRunning": "테스트 중… (약 15초)",
  "panel.spUpd": "테스트하려면 중계 서버의 에이전트를 업데이트하세요(버전 {v})",
@@ -565,5 +565,11 @@
  "panel.bbrNow": "현재: {cc} · 큐: {q}",
  "panel.bbrBtn": "BBR 켜기",
  "panel.bbrNo": "이 커널에는 BBR이 없습니다(커널 4.9 이상 필요).",
- "panel.bbrAsk": "이 서버에서 fq 큐와 함께 BBR을 켤까요? 즉시 적용되고 재부팅 후에도 유지되며, 열린 연결은 끊기지 않습니다."
+ "panel.bbrAsk": "이 서버에서 fq 큐와 함께 BBR을 켤까요? 즉시 적용되고 재부팅 후에도 유지되며, 열린 연결은 끊기지 않습니다.",
+ "panel.spFastest": "🏆 가장 빠름",
+ "panel.spRank": "{n}위",
+ "panel.spAll": "⏱ 전체 테스트",
+ "panel.spAllTitle": "이 중간 서버의 모든 방식을 차례로 테스트합니다(각 약 15초, 최대 약 150MB). 서버에서 실행되므로 페이지를 닫아도 됩니다.",
+ "panel.spAllRun": "전체 테스트 중… 현재 {m}, {n}개 남음",
+ "panel.spAllStarted": "전체 테스트 시작: 각 결과가 끝나는 대로 카드에 표시됩니다."
 }

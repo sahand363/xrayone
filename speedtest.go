@@ -44,10 +44,12 @@ import (
 const (
 	agentTestVer = "0.7.0"
 	testPings    = 7
-	testDLMax    = 32 << 20 // bytes, per test
-	testULMax    = 16 << 20
-	testDLSec    = 6
-	testULSec    = 5
+	testDLMax    = 96 << 20 // bytes, per test
+	testULMax    = 48 << 20
+	testDLSec    = 7 // the first testDLWarm seconds are not counted (TCP speeding up)
+	testULSec    = 4
+	testDLWarm   = 2
+	testULWarm   = 1
 	testPickup   = 45 * time.Second // agent must pick the test up by then
 	testRunMax   = 90 * time.Second // and report by then
 )
@@ -57,14 +59,16 @@ func validTestKind(k string) bool  { return validMethod(k) }
 
 // speedSpec: what the agent runs.
 type speedSpec struct {
-	ID    string          `json:"id"`
-	Kind  string          `json:"kind"`
-	Out   json.RawMessage `json:"out,omitempty"` // rotating: the method's outbound
-	Pings int             `json:"pings"`
-	DL    int64           `json:"dl"`
-	UL    int64           `json:"ul"`
-	DLSec int             `json:"dlSec"`
-	ULSec int             `json:"ulSec"`
+	ID     string          `json:"id"`
+	Kind   string          `json:"kind"`
+	Out    json.RawMessage `json:"out,omitempty"` // rotating: the method's outbound
+	Pings  int             `json:"pings"`
+	DL     int64           `json:"dl"`
+	UL     int64           `json:"ul"`
+	DLSec  int             `json:"dlSec"`
+	ULSec  int             `json:"ulSec"`
+	DLWarm int             `json:"dlWarm,omitempty"`
+	ULWarm int             `json:"ulWarm,omitempty"`
 }
 
 // speedResult: what it found. Times in ms, rates in Mbit/s.
@@ -101,9 +105,29 @@ type speedHub struct {
 	path string
 	m    map[string]map[string]*speedView // server -> kind -> last test
 	spec map[string]*speedSpec            // server -> queued test not yet sent
+	all  map[string][]string              // server -> kinds "Test all" has still to run
 }
 
-var speeds = &speedHub{m: map[string]map[string]*speedView{}, spec: map[string]*speedSpec{}}
+var speeds = &speedHub{m: map[string]map[string]*speedView{}, spec: map[string]*speedSpec{}, all: map[string][]string{}}
+
+// allLeft: the kinds "Test all" still has to run on a server (nil = not running).
+func (h *speedHub) allLeft(id string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.all[id]...)
+}
+
+// state of one test: "" when unknown.
+func (h *speedHub) stateOf(id, testID string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, v := range h.m[id] {
+		if v.ID == testID {
+			return v.State
+		}
+	}
+	return ""
+}
 
 // open loads the last results (finished ones only).
 func (h *speedHub) open(dir string) {
@@ -157,9 +181,12 @@ func (h *speedHub) activeLocked(id string) *speedView {
 	return nil
 }
 
-func (h *speedHub) start(id string, sp *speedSpec) error {
+func (h *speedHub) start(id string, sp *speedSpec, fromAll bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !fromAll && h.all[id] != nil {
+		return errors.New("\"Test all\" is running on this middle server; wait for it to finish")
+	}
 	if v := h.activeLocked(id); v != nil {
 		return fmt.Errorf("a test (%s) is already running on this middle server; wait for it to finish", v.Kind)
 	}
@@ -244,6 +271,7 @@ func (h *speedHub) forget(id string) {
 	defer h.mu.Unlock()
 	delete(h.m, id)
 	delete(h.spec, id)
+	delete(h.all, id)
 	h.saveLocked()
 }
 
@@ -259,9 +287,24 @@ func (a *App) handleSpeedTest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	if !validTestKind(b.Kind) {
-		fail(w, 400, errors.New("unknown tunnel type"))
+	sp, code, err := a.prepSpeed(id, b.Kind)
+	if err != nil {
+		fail(w, code, err)
 		return
+	}
+	if err := speeds.start(id, sp, false); err != nil {
+		fail(w, 409, err)
+		return
+	}
+	hub.Poke(id)
+	writeJSONResp(w, 200, map[string]any{"ok": true, "id": sp.ID})
+}
+
+// prepSpeed checks that a method can be tested on a middle server now and
+// builds its test (with an http status for the error).
+func (a *App) prepSpeed(id, kind string) (*speedSpec, int, error) {
+	if !validTestKind(kind) {
+		return nil, 400, errors.New("unknown tunnel type")
 	}
 	servers, set, _ := a.store.TunnelsCopy()
 	var s *TunnelServer
@@ -271,46 +314,106 @@ func (a *App) handleSpeedTest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s == nil {
-		fail(w, 404, errors.New("middle server not found"))
-		return
+		return nil, 404, errors.New("middle server not found")
 	}
 	if s.LastSeen == 0 || time.Since(time.Unix(s.LastSeen, 0)) > onlineWindow {
-		fail(w, 400, errors.New("the middle server is offline"))
-		return
+		return nil, 400, errors.New("the middle server is offline")
 	}
 	if versionLess(s.AgentVer, agentTestVer) {
-		fail(w, 400, fmt.Errorf("update the middle server first (agent %s or newer): run the install command again there", agentTestVer))
-		return
+		return nil, 400, fmt.Errorf("update the middle server first (agent %s or newer): run the install command again there", agentTestVer)
 	}
-	sp := &speedSpec{ID: randHex(6), Kind: b.Kind, Pings: testPings, DL: testDLMax, UL: testULMax, DLSec: testDLSec, ULSec: testULSec}
+	sp := &speedSpec{ID: randHex(6), Kind: kind, Pings: testPings, DL: testDLMax, UL: testULMax, DLSec: testDLSec, ULSec: testULSec, DLWarm: testDLWarm, ULWarm: testULWarm}
 	t := *s
-	t.Method = b.Kind
+	t.Method = kind
 	j := a.joinWith(t, true)
-	if (b.Kind == tunnelMethodXHTTP && j.XPort == 0) || (b.Kind == tunnelMethodRT && (j.RPort == 0 || set.RPub == "")) || (b.Kind == tunnelMethodWS && set.Port == 0) ||
-		((isUDPMethod(b.Kind) || isCarrier(b.Kind) || b.Kind == tunnelMethodDR || b.Kind == tunnelMethodHY) && j.Method != b.Kind) {
-		fail(w, 400, errors.New("this method is not ready on this server yet"))
-		return
+	if (kind == tunnelMethodXHTTP && j.XPort == 0) || (kind == tunnelMethodRT && (j.RPort == 0 || set.RPub == "")) || (kind == tunnelMethodWS && set.Port == 0) ||
+		((isUDPMethod(kind) || isCarrier(kind) || kind == tunnelMethodDR || kind == tunnelMethodHY) && j.Method != kind) {
+		return nil, 400, errors.New("this method is not ready on this server yet")
 	}
-	if !methodCapable(*s, b.Kind) {
-		fail(w, 400, fmt.Errorf("the middle server cannot run this method yet: run the install command there again (agent %s or newer, Xray %s or newer for mKCP)", agentKCPVer, minKCPXray))
-		return
+	if !methodCapable(*s, kind) {
+		return nil, 400, fmt.Errorf("the middle server cannot run this method yet: run the install command there again (agent %s or newer, Xray %s or newer for mKCP)", agentKCPVer, minKCPXray)
 	}
 	outs := methodOutbounds(j, "test")
 	if len(outs) == 1 {
 		sp.Out = EncodeIndent(outs[0].(*OMap))
 	} else {
 		if versionLess(s.AgentVer, agentWGTestVer) {
-			fail(w, 400, fmt.Errorf("update the middle server first (agent %s or newer): run the install command again there", agentWGTestVer))
-			return
+			return nil, 400, fmt.Errorf("update the middle server first (agent %s or newer): run the install command again there", agentWGTestVer)
 		}
 		sp.Out = EncodeIndent(outs)
 	}
-	if err := speeds.start(id, sp); err != nil {
-		fail(w, 409, err)
+	return sp, 200, nil
+}
+
+// POST /api/tunnels/{id}/speedall: test every method that can run, one after
+// another, on the panel itself; the page can be closed meanwhile.
+func (a *App) handleSpeedAll(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var kinds []string
+	var firstErr error
+	for _, m := range tunnelMethods {
+		k, _ := m["id"].(string)
+		if ready, _ := m["ready"].(bool); !ready || k == "" {
+			continue
+		}
+		if _, _, err := a.prepSpeed(id, k); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		kinds = append(kinds, k)
+	}
+	if len(kinds) == 0 {
+		if firstErr == nil {
+			firstErr = errors.New("no method can be tested now")
+		}
+		fail(w, 400, firstErr)
 		return
 	}
-	hub.Poke(id)
-	writeJSONResp(w, 200, map[string]any{"ok": true, "id": sp.ID})
+	speeds.mu.Lock()
+	if speeds.all[id] != nil || speeds.activeLocked(id) != nil {
+		speeds.mu.Unlock()
+		fail(w, 409, errors.New("a test is already running on this middle server; wait for it to finish"))
+		return
+	}
+	speeds.all[id] = append([]string(nil), kinds...)
+	speeds.mu.Unlock()
+	go a.runSpeedAll(id, kinds)
+	writeJSONResp(w, 200, map[string]any{"ok": true, "kinds": kinds})
+}
+
+func (a *App) runSpeedAll(id string, kinds []string) {
+	defer func() {
+		speeds.mu.Lock()
+		delete(speeds.all, id)
+		speeds.mu.Unlock()
+	}()
+	for i, k := range kinds {
+		speeds.mu.Lock()
+		if speeds.all[id] == nil { // server deleted
+			speeds.mu.Unlock()
+			return
+		}
+		speeds.all[id] = append([]string(nil), kinds[i:]...)
+		speeds.mu.Unlock()
+		sp, _, err := a.prepSpeed(id, k)
+		if err != nil {
+			continue
+		}
+		if speeds.start(id, sp, true) != nil {
+			continue
+		}
+		hub.Poke(id)
+		end := time.Now().Add(testPickup + testRunMax + 5*time.Second)
+		for time.Now().Before(end) {
+			time.Sleep(time.Second)
+			if st := speeds.stateOf(id, sp.ID); st != "queued" && st != "running" {
+				break
+			}
+		}
+		time.Sleep(2 * time.Second) // let the agent's test Xray close
+	}
 }
 
 // ---------- panel: endpoints the agent's test hits (through the tunnel) ----------
@@ -377,8 +480,31 @@ func (a *App) handleTestUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add((testULSec + 6) * time.Second))
-	n, _ := io.Copy(io.Discard, io.LimitReader(r.Body, testULMax+(1<<20)))
-	writeJSONResp(w, 200, map[string]int64{"n": n})
+	warm, _ := strconv.Atoi(r.URL.Query().Get("w"))
+	warm = min(max(warm, 0), testULSec-1)
+	body, buf := io.LimitReader(r.Body, testULMax+(1<<20)), make([]byte, 64<<10)
+	var n, nw int64
+	var t0, tw time.Time
+	for {
+		k, err := body.Read(buf)
+		if k > 0 && t0.IsZero() {
+			t0 = time.Now()
+		}
+		n += int64(k)
+		if warm > 0 && tw.IsZero() && !t0.IsZero() && time.Since(t0) >= time.Duration(warm)*time.Second {
+			tw, nw = time.Now(), n
+		}
+		if err != nil {
+			break
+		}
+	}
+	out := map[string]any{"n": n}
+	if !tw.IsZero() {
+		if el := time.Since(tw).Seconds(); el > 0.5 && n > nw {
+			out["mbps"] = round1(float64(n-nw) * 8 / el / 1e6)
+		}
+	}
+	writeJSONResp(w, 200, out)
 }
 
 // POST /api/agent/t/res {id, res}: the agent's result (over its heartbeat path).
@@ -508,15 +634,19 @@ func runSpeedTest(sp *speedSpec, st agentState, xrayBin, dir string) speedResult
 			res.DLErr = trimTo(err.Error(), 200)
 		} else {
 			buf := make([]byte, 64<<10)
-			var n int64
-			var t0 time.Time
+			var n, nw int64
+			var t0, tw time.Time
 			end := time.Duration(sp.DLSec) * time.Second
+			warm := time.Duration(min(max(sp.DLWarm, 0), max(sp.DLSec-1, 0))) * time.Second
 			for {
 				k, e := resp.Body.Read(buf)
 				if k > 0 && t0.IsZero() {
 					t0 = time.Now() // from the first byte: one round trip less
 				}
 				n += int64(k)
+				if warm > 0 && tw.IsZero() && !t0.IsZero() && time.Since(t0) >= warm {
+					tw, nw = time.Now(), n // TCP is up to speed: count from here
+				}
 				if e != nil || (!t0.IsZero() && time.Since(t0) > end) {
 					if e != nil && e != io.EOF {
 						res.DLErr = trimTo(e.Error(), 200)
@@ -527,6 +657,9 @@ func runSpeedTest(sp *speedSpec, st agentState, xrayBin, dir string) speedResult
 			resp.Body.Close()
 			if el := time.Since(t0).Seconds(); n > 0 && el > 0 {
 				res.Down, res.DownMB = round1(float64(n)*8/el/1e6), round1(float64(n)/(1<<20))
+				if el2 := time.Since(tw).Seconds(); !tw.IsZero() && el2 > 0.5 && n > nw {
+					res.Down = round1(float64(n-nw) * 8 / el2 / 1e6)
+				}
 			}
 		}
 		cancel()
@@ -536,17 +669,21 @@ func runSpeedTest(sp *speedSpec, st agentState, xrayBin, dir string) speedResult
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(sp.ULSec+10)*time.Second)
 		body := &timedReader{left: min(sp.UL, testULMax), until: time.Now().Add(time.Duration(sp.ULSec) * time.Second)}
 		t0 := time.Now()
-		resp, err := req(ctx, "POST", "ul", body)
+		resp, err := req(ctx, "POST", "ul?w="+strconv.Itoa(sp.ULWarm), body)
 		if err != nil {
 			res.ULErr = trimTo(err.Error(), 200)
 		} else {
 			var r struct {
-				N int64 `json:"n"`
+				N    int64   `json:"n"`
+				Mbps float64 `json:"mbps"`
 			}
 			_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&r)
 			resp.Body.Close()
 			if el := time.Since(t0).Seconds(); r.N > 0 && el > 0 {
 				res.Up, res.UpMB = round1(float64(r.N)*8/el/1e6), round1(float64(r.N)/(1<<20))
+				if r.Mbps > 0 { // counted by the panel after the warm-up
+					res.Up = r.Mbps
+				}
 			}
 		}
 		cancel()
