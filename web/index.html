@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6f5f2">
+<title>XRay One</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<script src="theme.js?v=0.28.4"></script>
+<link rel="stylesheet" href="style.css?v=0.28.4">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="card login-card">
+    <div class="login-head"><div class="brand"><img class="logo" src="icon.svg" alt=""><span class="dot"></span>XRay One</div><span class="lang-slot"></span></div>
+    <p class="muted" data-t="loginHint"></p>
+    <label><span data-t="user"></span><input name="user" autocomplete="username" required></label>
+    <label><span data-t="pass"></span><input name="pass" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary wide" data-t="signIn"></button>
+    <p id="loginErr" class="err"></p>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="brand"><img class="logo" src="icon.svg" alt=""><span class="dot" id="coreDot"></span>XRay One <span id="panelVer" class="ver"></span></div>
+    <nav id="tabs">
+      <button data-view="overview" data-t="overview"></button>
+      <button data-view="inbounds" data-t="inbounds"></button>
+      <button data-view="users" data-t="usersTab"></button>
+      <button data-view="tunnels" data-t="tunnels"></button>
+      <button data-view="unblock" data-t="sniTab"></button>
+      <button data-view="settings" data-t="settings"></button>
+    </nav>
+    <div class="top-actions">
+      <span class="thwrap"><button id="themeBtn" class="btn ghost small" type="button" title="Theme" aria-haspopup="true">◐</button><div id="thPop" class="thpop hidden"></div></span>
+      <span class="lang-slot"></span>
+      <button id="logoutBtn" class="btn ghost small" data-t="logout"></button>
+    </div>
+  </header>
+
+  <main>
+    <div id="offerBar" class="card offer hidden">
+      <p id="offerText"></p>
+      <div class="row-between" style="justify-content:flex-start"><button id="offerYes" class="btn" data-t="snapOfferYes"></button> <button id="offerNo" class="btn ghost" data-t="snapOfferNo"></button></div>
+    </div>
+    <section id="view-overview" class="view">
+      <div class="grid">
+        <div class="card stat"><div class="label" data-t="coreStatus"></div><div class="big"><span id="sDot" class="sdot"></span><span id="sStatus">—</span></div><div id="sService" class="muted"></div><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></span></div>
+        <div class="card stat"><div class="label" data-t="coreVersion"></div><div id="sVersion" class="big">—</div><div id="sPath" class="muted mono"></div><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 2l9 5-9 5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></span></div>
+        <div class="card stat"><div class="label" data-t="clients"></div><div id="sClients" class="big">—</div><div id="sInbounds" class="muted"></div><span class="ico"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c1.9.7 3.1 2.4 3.5 5.2"/></svg></span></div>
+        <div class="card stat"><div class="label" data-t="traffic"></div><div id="sTraffic" class="big">—</div><div id="sApi" class="muted"></div></div>
+      </div>
+
+      <div class="glance hidden" id="glance">
+        <div class="card" id="gTun"><div class="row-between"><h3 data-t="gTunTitle"></h3><button class="glink" type="button" data-go="tunnels" data-t="gOpen"></button></div><div id="gTunList"></div></div>
+        <div class="card gwarp" id="gWarp"><div class="row-between"><h3>WARP</h3><button class="glink" type="button" data-go="settings" data-t="gOpen"></button></div><div id="gWarpSt" class="big">—</div><div id="gWarpSub" class="muted small"></div></div>
+      </div>
+
+      <div class="card hidden" id="resCard">
+        <h3 data-t="resTitle"></h3>
+        <div class="res">
+          <div class="res-gauges">
+            <div class="gauge cpu" id="gCpu"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="50"/><circle class="val" cx="60" cy="60" r="50" pathLength="100"/></svg><div class="gv"><b>—</b><span data-t="cpuLbl"></span><small id="gCpuSub"></small></div></div>
+            <div class="gauge ram" id="gRam"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="50"/><circle class="val" cx="60" cy="60" r="50" pathLength="100"/></svg><div class="gv"><b>—</b><span data-t="ramLbl"></span><small id="gRamSub"></small></div></div>
+          </div>
+          <div class="lchart res-chart"><canvas id="resChart" class="livechart"></canvas><div id="resTip" class="ltip hidden"></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between"><h3 data-t="liveTitle"></h3><span class="live-nums"><span class="dl">↓ <span data-t="dlLbl"></span> <b id="liveRx">—</b></span><span class="ul">↑ <span data-t="ulLbl"></span> <b id="liveTx">—</b></span></span></div>
+        <div class="lchart"><canvas id="liveChart" class="livechart"></canvas><div id="liveTip" class="ltip hidden"></div></div>
+      </div>
+
+      <div class="card hidden" id="liveDet">
+        <div class="livedet">
+          <div><h3 data-t="liveIn"></h3><div id="liveIn"></div></div>
+          <div><h3 data-t="liveCl"></h3><div id="liveCl"></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h3 data-t="dailyTitle"></h3>
+          <span class="inrow"><span id="dMode" class="inrow"><button class="btn small" data-m="week" data-t="d7"></button><button class="btn small" data-m="month" data-t="dMonthLbl"></button></span>
+            <span id="dNav" class="inrow"><button class="btn small" id="dPrev">‹</button><b id="dMonth" class="mono"></b><button class="btn small" id="dNext">›</button></span></span>
+        </div>
+        <p class="muted" id="dSum"></p>
+        <div id="dailyChart" class="dchart"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3 data-t="coreTitle"></h3>
+            <p class="muted" id="coreHint"></p>
+          </div>
+          <div class="actions">
+            <input id="verInput" class="small-input" placeholder="latest">
+            <button id="installBtn" class="btn primary"></button>
+            <button id="restartBtn" class="btn" data-t="restart"></button>
+            <button id="apiBtn" class="btn hidden" data-t="enableApi"></button>
+          </div>
+        </div>
+        <pre id="jobLog" class="log hidden"></pre>
+      </div>
+      <div class="card">
+        <div class="row-between"><h3><span data-t="xuTitle"></span> <span data-qm="qXu"></span></h3><button id="xuCheck" class="btn small" data-t="xuCheck"></button></div>
+        <div id="xuBox"></div>
+      </div>
+    </section>
+
+    <section id="view-inbounds" class="view hidden">
+      <div class="row-between head">
+        <h2 data-t="inbounds"></h2>
+        <div class="actions">
+          <label class="selall"><input type="checkbox" id="selAll"><span data-t="selectAll"></span></label>
+          <span id="selActs" class="actions hidden">
+            <button id="relaySelBtn" class="btn" disabled></button>
+            <button id="tunSelBtn" class="btn" disabled></button>
+            <button id="moveSelBtn" class="btn" disabled></button>
+            <button id="delSelBtn" class="btn danger" disabled></button>
+          </span>
+          <button id="addInFolderBtn" class="btn" data-t="newFolder"></button>
+          <button id="quickBtn" class="btn" data-t="quick"></button>
+          <button id="addInboundBtn" class="btn primary" data-t="addInbound"></button>
+        </div>
+      </div>
+      <div id="inboundList" class="stack"></div>
+    </section>
+
+    <section id="view-users" class="view hidden">
+      <div class="row-between head">
+        <h2 data-t="usersTab"></h2>
+        <div class="actions"><button id="addClFolderBtn" class="btn" data-t="newFolder"></button><button id="addUserBtn" class="btn primary" data-t="addUser"></button></div>
+      </div>
+      <p data-hint="usersHint"></p>
+      <div id="userList" class="stack"></div>
+    </section>
+
+    <section id="view-tunnels" class="view hidden">
+      <div class="row-between head">
+        <h2 data-t="tunnels"></h2>
+        <div class="actions"><button id="addTunnelBtn" class="btn primary" data-t="addTunnel"></button></div>
+      </div>
+      <p id="tunnelInfo" class="muted"></p>
+      <form id="tunnelPorts" class="tports"></form>
+      <div id="rcOut" class="rcout hidden"></div>
+      <form id="dtPorts" class="tports"></form>
+      <div id="tunnelList" class="stack"></div>
+    </section>
+
+    <section id="view-unblock" class="view hidden">
+      <div class="row-between head"><h2><span data-t="sniTitle"></span> <span data-qm="qSni"></span></h2></div>
+      <p data-hint="sniIntro"></p>
+      <div class="card sec"><h3><span class="snum">1</span><span data-t="sniS1"></span></h3><form id="sniForm" class="tports snif"></form></div>
+      <div class="card sec"><h3><span class="snum">2</span><span data-t="sniS2"></span></h3><p data-hint="sniS2h"></p><div id="sniEntries"></div></div>
+      <div class="card sec"><h3><span class="snum">3</span><span data-t="sniS3"></span></h3><p data-hint="sniS3h"></p><div id="sniActive"></div></div>
+      <div class="card sec"><div class="row-between"><h3><span class="snum">4</span><span data-t="sniS4"></span></h3><span class="inrow"><input id="sniFind" type="search" placeholder="🔍" dir="ltr" style="max-width:11rem"><label class="chk"><input type="checkbox" id="sniOnlyNew" checked> <span data-t="sniOnlyNew"></span></label></span></div><p data-hint="sniS4h"></p><div id="sniSeen"></div></div>
+    </section>
+
+    <section id="view-settings" class="view hidden">
+      <div class="card">
+        <h3 data-t="linksTitle"></h3>
+        <form id="settingsForm" class="form">
+          <label><span data-t="publicHost"></span><input name="publicHost" placeholder="example.com"></label>
+          <label><span data-t="subBase"></span><input name="subBase" placeholder="https://sub.example.com:2096/secret"></label>
+          <label><span data-t="subExtra"></span><textarea name="subExtra" rows="2" dir="ltr" placeholder="https://sub.example.ir:2096, https://cf.example.com:2053"></textarea></label>
+          <p class="muted small" id="subAutoBox"></p>
+          <label><span data-t="subListen"></span><input name="subListen" dir="ltr" placeholder=":2053"></label>
+          <label class="inrow"><input type="checkbox" id="subCFOnly"> <span data-t="subCFOnly"></span></label>
+          <p data-hint="subListenHint"></p>
+          <label><span data-t="subTheme"></span><select name="subTheme" id="subTheme"></select></label>
+          <button class="btn primary" data-t="save"></button>
+        </form>
+        <p data-hint="sslHint"></p>
+      </div>
+      <div class="card">
+        <h3 data-t="warpT"></h3>
+        <p data-hint="warpH"></p>
+        <form id="warpForm" class="form">
+          <label class="inrow"><input type="checkbox" id="warpOn"> <span data-t="warpOn"></span></label>
+          <div><span data-t="warpIns"></span><div id="warpIns" class="inrow" style="flex-wrap:wrap;gap:.3rem .9rem"></div></div>
+          <label><span data-t="warpLic"></span><input name="license" dir="ltr" autocomplete="off"></label>
+          <label><span data-t="warpDoms"></span><textarea name="domains" rows="5" dir="ltr" placeholder="openai.com&#10;gemini.google.com&#10;geosite:openai"></textarea></label>
+          <p class="muted small" id="warpSt"></p>
+          <p class="small hidden" id="warpExit" dir="ltr"></p>
+          <div class="row-between" style="justify-content:flex-start"><button class="btn primary" data-t="save"></button> <button class="btn ghost" type="button" id="warpCheck" data-t="warpCheck"></button> <button class="btn ghost" type="button" id="warpRenew" data-t="warpRenew"></button></div>
+        </form>
+      </div>
+      <div class="card">
+        <h3><span data-t="bbrT"></span> <span data-qm="bbrH"></span></h3>
+        <p class="small" id="bbrSt"></p>
+        <button class="btn primary hidden" type="button" id="bbrOn" data-t="bbrBtn"></button>
+      </div>
+      <div class="card">
+        <label class="inrow"><input type="checkbox" id="liveOpt"> <span data-t="liveOptT"></span></label>
+        <p data-hint="liveOptH"></p>
+      </div>
+      <div class="card">
+        <h3><span data-t="backups"></span> <span data-qm="qBackups"></span></h3>
+        <div id="backupList" class="list"></div>
+      </div>
+      <div class="card">
+        <h3 data-t="snapTitle"></h3>
+        <p data-hint="snapHint"></p>
+        <div class="row-between" style="justify-content:flex-start"><button id="snapDl" class="btn" type="button" data-t="snapDl"></button> <label class="btn ghost" for="snapFile" data-t="snapUp"></label><input id="snapFile" type="file" accept=".json,application/json" class="hidden"></div>
+        <details class="small-details"><summary data-t="snapHowT"></summary>
+          <ol class="howto">
+            <li data-t="snapHow1"></li>
+            <li data-t="snapHow2"></li>
+            <li data-t="snapHow3"></li>
+            <li data-t="snapHow4"></li>
+          </ol>
+          <p data-hint="snapHowNote"></p>
+        </details>
+      </div>
+      <div class="card">
+        <div class="row-between"><h3 data-t="debugT"></h3><a id="debugDl" class="btn small" href="api/debug" download data-t="debugDl"></a></div>
+        <p data-hint="debugH"></p>
+      </div>
+      <div class="card">
+        <div class="row-between"><h3><span data-t="rawConfig"></span> <span data-qm="qRaw"></span></h3><button id="loadRaw" class="btn small" data-t="show"></button></div>
+        <pre id="rawConfig" class="log hidden"></pre>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal hidden"><div class="card modal-card" id="modalBody"></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="langpick.js?v=0.14.0"></script>
+<script src="i18n.js?v=0.29.0"></script>
+<script src="app.js?v=0.29.0"></script>
+</body>
+</html>
