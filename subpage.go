@@ -265,11 +265,16 @@ func (a *App) serveSubPage(w http.ResponseWriter, r *http.Request, m *ClientMeta
 	if b := a.subBaseFor(r); b != "" {
 		v.SubURL = b + "/sub/" + m.SubToken
 	}
+	v6q := ""
+	if a.store.Cfg.SubV6 && r.URL.Query().Get("v6") == "1" {
+		v6q = "?v6=1"
+	}
 	for _, u := range a.subAllURLs(m.SubToken) {
 		if u != v.SubURL {
-			v.SubAlt = append(v.SubAlt, u)
+			v.SubAlt = append(v.SubAlt, u+v6q)
 		}
 	}
+	v.SubURL += v6q
 	v.SubQR = qrData(v.SubURL)
 	for _, l := range links {
 		if strings.HasPrefix(l, "wireguard://") {

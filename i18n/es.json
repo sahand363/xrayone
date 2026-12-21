@@ -571,5 +571,7 @@
  "panel.spAll": "⏱ Probar todos",
  "panel.spAllTitle": "Prueba todos los métodos de este servidor intermedio uno tras otro (unos 15 s cada uno, hasta ~150 MB). Se ejecuta en el servidor: puedes cerrar la página.",
  "panel.spAllRun": "Probando todos… ahora {m}, quedan {n}",
- "panel.spAllStarted": "Prueba de todos iniciada: los resultados aparecen en cada tarjeta al terminar."
+ "panel.spAllStarted": "Prueba de todos iniciada: los resultados aparecen en cada tarjeta al terminar.",
+ "panel.subV6": "Suscripción IPv6: cada cliente recibe un segundo enlace (IPv6) cuyas configuraciones con túnel usan la IPv6 de los servidores intermedios. La suscripción normal no cambia.",
+ "panel.subV6Row": "Suscripción IPv6 (solo si su internet tiene IPv6):"
 }

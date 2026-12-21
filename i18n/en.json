@@ -571,5 +571,7 @@
  "panel.spAll": "⏱ Test all",
  "panel.spAllTitle": "Test every method on this middle server one after another (about 15 s each, up to ~150 MB of traffic each). Runs on the server: you can close the page.",
  "panel.spAllRun": "Testing all methods… now {m}, {n} left",
- "panel.spAllStarted": "Test all started: results appear on the cards as each finishes."
+ "panel.spAllStarted": "Test all started: results appear on the cards as each finishes.",
+ "panel.subV6": "IPv6 subscription: each client also gets a second subscription link (IPv6) whose tunneled configs connect to the middle servers' IPv6. The normal subscription stays the same.",
+ "panel.subV6Row": "IPv6 subscription (only for users whose internet has IPv6):"
 }

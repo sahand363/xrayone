@@ -571,5 +571,7 @@
  "panel.spAll": "⏱ 全部测试",
  "panel.spAllTitle": "依次测试此中转服务器上的所有方式（每个约 15 秒，最多约 150 MB 流量）。在服务器上运行：可以关闭页面。",
  "panel.spAllRun": "正在全部测试… 当前 {m}，剩余 {n}",
- "panel.spAllStarted": "已开始全部测试：每项完成后结果显示在卡片上。"
+ "panel.spAllStarted": "已开始全部测试：每项完成后结果显示在卡片上。",
+ "panel.subV6": "IPv6 订阅：每个用户另有一个订阅链接（IPv6），其隧道配置连接中转服务器的 IPv6。普通订阅不变。",
+ "panel.subV6Row": "IPv6 订阅（仅限网络支持 IPv6 的用户）："
 }

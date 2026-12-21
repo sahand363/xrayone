@@ -219,7 +219,14 @@ func (m *subMirror) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if page {
 		key += "#page"
 	}
+	v6 := r.URL.Query().Get("v6") == "1"
+	if v6 {
+		key += "#v6"
+	}
 	q := url.Values{}
+	if v6 {
+		q.Set("v6", "1")
+	}
 	if page {
 		q.Set("page", "1")
 	} else {

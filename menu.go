@@ -106,7 +106,11 @@ func lookupPublicIP(network string) string {
 			return d.DialContext(ctx, network, addr)
 		},
 	}}
-	for _, u := range []string{"https://api.ipify.org", "https://ipv4.icanhazip.com", "https://ifconfig.me/ip", "https://icanhazip.com"} {
+	urls := []string{"https://api.ipify.org", "https://ipv4.icanhazip.com", "https://ifconfig.me/ip", "https://icanhazip.com"}
+	if network == "tcp6" {
+		urls = []string{"https://api64.ipify.org", "https://ipv6.icanhazip.com", "https://ifconfig.me/ip"}
+	}
+	for _, u := range urls {
 		resp, err := c.Get(u)
 		if err != nil {
 			continue
@@ -117,7 +121,7 @@ func lookupPublicIP(network string) string {
 		if ip == nil || resp.StatusCode != 200 {
 			continue
 		}
-		if network == "tcp4" && ip.To4() == nil {
+		if (network == "tcp4" && ip.To4() == nil) || (network == "tcp6" && ip.To4() != nil) {
 			continue
 		}
 		return ip.String()

@@ -571,5 +571,7 @@
  "panel.spAll": "⏱ Hemmesini barla",
  "panel.spAllTitle": "Bu aralyk serweriň ähli usullaryny yzly-yzyna barlaýar (her biri ~15 s, ~150 MB çenli). Serwerde işleýär: sahypany ýapyp bilersiňiz.",
  "panel.spAllRun": "Hemmesi barlanýar… häzir {m}, {n} galdy",
- "panel.spAllStarted": "Umumy barlag başlady: netijeler kartlarda görüner."
+ "panel.spAllStarted": "Umumy barlag başlady: netijeler kartlarda görüner.",
+ "panel.subV6": "IPv6 abunalygy: her müşderi ikinji abuna baglanyşygyny (IPv6) alýar; tunelli sazlamalar aralyk serwerleriň IPv6-syna birikýär. Adaty abunalyk üýtgemeýär.",
+ "panel.subV6Row": "IPv6 abunalygy (diňe interneti IPv6 bolanlar üçin):"
 }

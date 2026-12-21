@@ -571,5 +571,7 @@
  "panel.spAll": "⏱ Kiểm tra tất cả",
  "panel.spAllTitle": "Kiểm tra lần lượt mọi phương thức trên máy chủ trung gian này (mỗi cái ~15 giây, tối đa ~150 MB). Chạy trên máy chủ: bạn có thể đóng trang.",
  "panel.spAllRun": "Đang kiểm tra tất cả… hiện tại {m}, còn {n}",
- "panel.spAllStarted": "Đã bắt đầu kiểm tra tất cả: kết quả hiện trên từng thẻ khi xong."
+ "panel.spAllStarted": "Đã bắt đầu kiểm tra tất cả: kết quả hiện trên từng thẻ khi xong.",
+ "panel.subV6": "Gói đăng ký IPv6: mỗi khách nhận thêm liên kết thứ hai (IPv6), cấu hình qua đường hầm sẽ kết nối tới IPv6 của máy chủ trung gian. Gói thường không đổi.",
+ "panel.subV6Row": "Gói đăng ký IPv6 (chỉ khi mạng có IPv6):"
 }

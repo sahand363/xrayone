@@ -80,21 +80,22 @@ const agentMethodVer = "0.6.1"
 const agentRevLeaveVer = "0.9.1"
 
 type TunnelServer struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Method   string `json:"method"`
-	Host     string `json:"host,omitempty"` // SSH address / public address
-	SSHPort  int    `json:"sshPort,omitempty"`
-	SSHUser  string `json:"sshUser,omitempty"`
-	HostKey  string `json:"hostKey,omitempty"` // TOFU, "ssh-ed25519 AAAA..."
-	KeyOK    bool   `json:"keyInstalled,omitempty"`
-	UUID     string `json:"uuid"`
-	Token    string `json:"token,omitempty"`
-	Join     string `json:"join,omitempty"`
-	JoinExp  int64  `json:"joinExp,omitempty"`
-	LastSeen int64  `json:"lastSeen,omitempty"`
-	PublicIP string `json:"publicIP,omitempty"`
-	GREBusy  bool   `json:"greBusy,omitempty"` // another main server's GRE link runs on this middle server
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Method    string `json:"method"`
+	Host      string `json:"host,omitempty"` // SSH address / public address
+	SSHPort   int    `json:"sshPort,omitempty"`
+	SSHUser   string `json:"sshUser,omitempty"`
+	HostKey   string `json:"hostKey,omitempty"` // TOFU, "ssh-ed25519 AAAA..."
+	KeyOK     bool   `json:"keyInstalled,omitempty"`
+	UUID      string `json:"uuid"`
+	Token     string `json:"token,omitempty"`
+	Join      string `json:"join,omitempty"`
+	JoinExp   int64  `json:"joinExp,omitempty"`
+	LastSeen  int64  `json:"lastSeen,omitempty"`
+	PublicIP  string `json:"publicIP,omitempty"`
+	PublicIP6 string `json:"publicIP6,omitempty"` // its IPv6, for the IPv6 subscription
+	GREBusy   bool   `json:"greBusy,omitempty"`   // another main server's GRE link runs on this middle server
 	// starting on SSH: the middle server's host key, made here (it rides in
 	// the install command)
 	SSHKeyStart string            `json:"sshKeyStart,omitempty"`
@@ -779,6 +780,7 @@ func ensureTaggedOutbounds(root *OMap, r *tunnelRule) {
 // ---------- config for the middle server ----------
 
 type joinInfo struct {
+	V6     bool   `json:"v6,omitempty"` // forwarders listen on IPv6 too (IPv6 subscription)
 	V      int    `json:"v"`
 	ID     string `json:"id"`
 	Join   string `json:"join"`
@@ -838,7 +840,11 @@ func relayXrayConfig(j joinInfo, fwd []fwdPort, ctl int, rev *revInfo) []byte {
 	inbounds := []any{om("tag", "ctl", "listen", "127.0.0.1", "port", ctl, "protocol", "socks",
 		"settings", om("auth", "noauth", "udp", false))}
 	for _, f := range fwd {
-		inbounds = append(inbounds, om("tag", fmt.Sprintf("fwd-%d", f.Listen), "listen", "0.0.0.0", "port", f.Listen,
+		listen := "0.0.0.0"
+		if j.V6 {
+			listen = "::" // IPv4 and IPv6 on one socket
+		}
+		inbounds = append(inbounds, om("tag", fmt.Sprintf("fwd-%d", f.Listen), "listen", listen, "port", f.Listen,
 			"protocol", "dokodemo-door", "settings", om("address", f.Host, "port", f.Port, "network", "tcp,udp")))
 	}
 	root := om("log", om("loglevel", "warning"),
@@ -925,7 +931,7 @@ func (a *App) joinFor(s TunnelServer) joinInfo { return a.joinWith(s, false) }
 func (a *App) joinWith(s TunnelServer, test bool) joinInfo {
 	_, set, _ := a.store.TunnelsCopy()
 	j := joinInfo{V: 1, ID: s.ID, Join: s.Join, Domain: a.store.Cfg.Domain, Port: set.Port, Path: set.Path,
-		UUID: s.UUID, Panel: a.panelLocalURL(), Frag: set.Frag, Mux: set.Mux}
+		UUID: s.UUID, Panel: a.panelLocalURL(), Frag: set.Frag, Mux: set.Mux, V6: a.store.Cfg.SubV6 && s.PublicIP6 != ""}
 	switch s.Method {
 	case tunnelMethodXHTTP:
 		j.Method, j.XPort, j.XPath = s.Method, set.XPort, set.XPath
@@ -978,8 +984,15 @@ func (a *App) fwdFor(root *OMap, id string) []fwdPort {
 
 // relaysFor gives an inbound's link addresses: manual relays plus one per
 // middle server it is tunneled through.
-func (a *App) relaysFor(id string) []Relay {
+func (a *App) relaysFor(id string) []Relay { return a.relaysForV(id, false) }
+
+// relaysForV with v6: only the tunnels, through the middle servers' IPv6
+// (servers without one are left out); manual relays are not used.
+func (a *App) relaysForV(id string, v6 bool) []Relay {
 	rl := a.store.RelaysOf(id)
+	if v6 {
+		rl = nil
+	}
 	servers, _, tmap := a.store.TunnelsCopy()
 	if len(tmap[id]) > 0 {
 		rl = nil // it listens only for its tunnel; relays to this server's port can't reach it
@@ -993,8 +1006,12 @@ func (a *App) relaysFor(id string) []Relay {
 			if addr == "" {
 				addr = s.Host
 			}
+			name := orDefault(s.Name, "tunnel")
+			if v6 {
+				addr, name = s.PublicIP6, name+"-v6"
+			}
 			if addr != "" {
-				rl = append(rl, Relay{Address: addr, Port: u.Port, Name: orDefault(s.Name, "tunnel"), Tunnel: s.ID})
+				rl = append(rl, Relay{Address: addr, Port: u.Port, Name: name, Tunnel: s.ID})
 			}
 		}
 	}
@@ -1500,6 +1517,7 @@ func (a *App) handleTunnelBulk(w http.ResponseWriter, r *http.Request) {
 type beatReq struct {
 	Version   string               `json:"version"`
 	PublicIP  string               `json:"publicIP"`
+	PublicIP6 string               `json:"publicIP6,omitempty"` // 1.0.3+
 	XrayOK    bool                 `json:"xrayOk"`
 	XrayErr   string               `json:"xrayErr"`
 	Applied   string               `json:"applied"`
@@ -1581,6 +1599,9 @@ func (a *App) handleBeat(w http.ResponseWriter, r *http.Request) {
 			if old := net.ParseIP(s.PublicIP); ip.To4() != nil || old == nil || old.To4() == nil {
 				s.PublicIP = ip.String()
 			}
+		}
+		if ip := net.ParseIP(strings.TrimSpace(req.PublicIP6)); ip != nil && ip.To4() == nil && ip.IsGlobalUnicast() {
+			s.PublicIP6 = ip.String()
 		}
 		s.AgentVer, s.XrayOK, s.XrayErr, s.Applied = req.Version, req.XrayOK, trimTo(req.XrayErr, 400), req.Applied
 		if v := strings.TrimSpace(req.XrayVer); reClientVer.MatchString(v) {

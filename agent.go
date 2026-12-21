@@ -347,7 +347,7 @@ func agentRun() {
 	var probeAt time.Time
 	probeFails := 0
 	every := beatEvery
-	var ip string
+	var ip, ip6 string
 	var ipAt time.Time
 	lastErr := ""
 	fails, lastFail := 0, ""
@@ -379,6 +379,7 @@ func agentRun() {
 			if v := publicIP(); v != "" {
 				ip = v
 			}
+			ip6 = lookupPublicIP("tcp6")
 			if v := agentXrayVersion(agentXray()); v != "" {
 				xrayVer = v
 			}
@@ -396,7 +397,7 @@ func agentRun() {
 		}
 		active, _ := run(5*time.Second, "systemctl", "is-active", agentRelay)
 		mkReq := func(mode string, wait bool) []byte {
-			req := beatReq{Version: version, PublicIP: ip, XrayOK: active == "active", XrayErr: lastErr, Applied: st.Hash, CtlPort: st.Ctl, Busy: busy,
+			req := beatReq{Version: version, PublicIP: ip, PublicIP6: ip6, XrayOK: active == "active", XrayErr: lastErr, Applied: st.Hash, CtlPort: st.Ctl, Busy: busy,
 				Wait: wait, Fails: fails, LastFail: lastFail, PortState: pstate, Rejected: st.Rejected, Pending: st.PendingAt > 0,
 				Mode: mode, Via: st.Via, CertDom: st.CertDomain, CertExp: st.CertExp, CertErr: st.CertErr, CertBusy: certBusy, CertFor: st.CertTried, CState: agentCarrierState(), SSHHost: agentHostPub(), GREBusy: greOther() != 0,
 				XrayVer: xrayVer, PortHint: portHint()}

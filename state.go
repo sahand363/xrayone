@@ -43,6 +43,7 @@ type PanelConfig struct {
 	PassHash   string `json:"passHash"`
 	PublicHost string `json:"publicHost"`
 	SubBase    string `json:"subBase"`
+	SubV6      bool   `json:"subV6,omitempty"` // a second subscription (?v6=1) whose tunneled links use the middle servers' IPv6
 	Domain     string `json:"domain"`
 	CertFile   string `json:"certFile"`
 	KeyFile    string `json:"keyFile"`

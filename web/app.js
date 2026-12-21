@@ -1072,7 +1072,8 @@ $("#userList").addEventListener("click", guard(async (e) => {
     if (!confirm(t("confirmDelUser"))) return;
     await api("DELETE", "api/users?email=" + encodeURIComponent(u.email)); toast(t("done")); loadUsers(); refreshInbounds();
   } else if (b.dataset.u === "qr") {
-    openModal(`<h3 class="mono">${esc(u.email)}</h3>${copyRow(subURL(u))}<img class="qr" alt="QR" src="api/qr?text=${encodeURIComponent(subURL(u))}">${subAltURLs(u).map((x) => copyRow(x)).join("")}<div id="wgBox"></div><div class="actions"><button class="btn" data-close>${t("cancel")}</button></div>`);
+    const v6 = state.status?.settings?.subV6 === "true" ? subURL(u) + "?v6=1" : "";
+    openModal(`<h3 class="mono">${esc(u.email)}</h3>${copyRow(subURL(u))}<img class="qr" alt="QR" src="api/qr?text=${encodeURIComponent(subURL(u))}">${subAltURLs(u).map((x) => copyRow(x)).join("")}${v6 ? `<p class="muted small">${esc(t("subV6Row"))}</p>${copyRow(v6)}<img class="qr" alt="QR IPv6" src="api/qr?text=${encodeURIComponent(v6)}">` : ""}<div id="wgBox"></div><div class="actions"><button class="btn" data-close>${t("cancel")}</button></div>`);
     wgFill($("#wgBox"), u.subToken);
   } else openUser(u);
 }));
@@ -1268,6 +1269,7 @@ async function loadSettings() {
   f.publicHost.value = s.publicHost || ""; f.subBase.value = s.subBase || "";
   f.subExtra.value = (s.subExtra || "").split(",").filter(Boolean).join("\n"); f.subListen.value = s.subListen || "";
   $("#subCFOnly").checked = s.subCFOnly === "true";
+  $("#subV6").checked = s.subV6 === "true";
   $("#subTheme").innerHTML = XO_PALS.map(([k]) => `<option value="${k === "classic" ? "" : k}">${esc(t("thP_" + k))}</option>`).join("");
   $("#subTheme").value = s.subTheme || "";
   const auto = (s.subAuto || "").split(",").filter(Boolean);
@@ -1283,6 +1285,7 @@ $("#settingsForm").addEventListener("submit", guard(async (e) => {
   e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target));
   d.subCFOnly = $("#subCFOnly").checked;
+  d.subV6 = $("#subV6").checked;
   await api("POST", "api/settings", d); toast(t("saved")); await refreshStatus(); refreshInbounds();
 }));
 function showBBR(b) {
@@ -1452,6 +1455,7 @@ function renderTunnels() {
           <span dir="auto" class="pill ${runOf(s) !== s.method ? "warn" : "gray"}">${esc(mName(runOf(s)))}${runOf(s) !== s.method ? " · " + esc(t("mPickedShort").replace("{m}", mName(s.method))) : ""}</span>
           <span dir="auto" class="pill ${s.online ? "" : "warn"}">${s.online ? t("tnOnline") : t("tnOffline")} · ${esc(seen)}</span>
           ${s.publicIP || s.host ? `<span dir="auto" class="pill gray mono">${esc(s.publicIP || s.host)}</span>` : ""}
+          ${s.publicIP6 && state.status?.settings?.subV6 === "true" ? `<span dir="auto" class="pill gray mono" title="IPv6">${esc(s.publicIP6)}</span>` : ""}
           ${s.agentVer ? `<span dir="auto" class="pill gray">v${esc(s.agentVer)}</span>` : ""}
           ${s.cc ? `<span dir="auto" class="pill ${s.cc === "bbr" ? "gray" : "warn"}" title="${esc(t("tnCCHint"))}">TCP: ${esc(s.cc)}</span>` : ""}
           <span dir="auto" class="pill gray">${s.inbounds.length} ${t("ibCount")}</span></div>

@@ -571,5 +571,7 @@
  "panel.spAll": "⏱ Tümünü test et",
  "panel.spAllTitle": "Bu ara sunucudaki tüm yöntemleri sırayla test eder (her biri ~15 sn, en fazla ~150 MB). Sunucuda çalışır: sayfayı kapatabilirsiniz.",
  "panel.spAllRun": "Tümü test ediliyor… şimdi {m}, {n} kaldı",
- "panel.spAllStarted": "Toplu test başladı: sonuçlar bittikçe kartlarda görünür."
+ "panel.spAllStarted": "Toplu test başladı: sonuçlar bittikçe kartlarda görünür.",
+ "panel.subV6": "IPv6 aboneliği: her istemci ikinci bir abonelik bağlantısı (IPv6) alır; tünelli yapılandırmalar ara sunucuların IPv6'sına bağlanır. Normal abonelik değişmez.",
+ "panel.subV6Row": "IPv6 aboneliği (yalnızca interneti IPv6 olanlar için):"
 }

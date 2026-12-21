@@ -310,7 +310,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := a.store.Cfg
 	writeJSONResp(w, 200, map[string]any{
 		"core": DetectCore(), "version": version, "job": a.job.Snapshot(),
-		"settings": map[string]string{"publicHost": cfg.PublicHost, "subBase": cfg.SubBase, "subExtra": cfg.SubExtra, "subListen": cfg.SubListen, "subCFOnly": strconv.FormatBool(cfg.SubCFOnly), "subTheme": cfg.SubTheme, "subMirrors": strings.Join(a.subMirrors(), ","), "subAuto": strings.Join(a.subAuto(), ","), "liveDetail": strconv.FormatBool(!cfg.LiveOff), "domain": cfg.Domain, "listen": cfg.Listen, "panelURL": a.PanelURL()},
+		"settings": map[string]string{"publicHost": cfg.PublicHost, "subBase": cfg.SubBase, "subExtra": cfg.SubExtra, "subListen": cfg.SubListen, "subCFOnly": strconv.FormatBool(cfg.SubCFOnly), "subTheme": cfg.SubTheme, "subV6": strconv.FormatBool(cfg.SubV6), "subMirrors": strings.Join(a.subMirrors(), ","), "subAuto": strings.Join(a.subAuto(), ","), "liveDetail": strconv.FormatBool(!cfg.LiveOff), "domain": cfg.Domain, "listen": cfg.Listen, "panelURL": a.PanelURL()},
 	})
 }
 
@@ -774,6 +774,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		SubExtra, SubListen *string
 		SubCFOnly           *bool
 		SubTheme            *string
+		SubV6               *bool
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if body.SubExtra != nil {
@@ -824,6 +825,17 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		a.store.Cfg.SubTheme = th
 	}
+	if body.SubV6 != nil && *body.SubV6 != a.store.Cfg.SubV6 {
+		a.store.Cfg.SubV6 = *body.SubV6
+		defer func() { // forwarders on the middle servers listen on IPv6 too, or stop
+			servers, _, _ := a.store.TunnelsCopy()
+			var ids []string
+			for _, s := range servers {
+				ids = append(ids, s.ID)
+			}
+			hub.PokeAll(ids)
+		}()
+	}
 	if restart {
 		defer a.subListenApply()
 	}
@@ -865,8 +877,9 @@ func (a *App) handleSub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var links []string
+	v6 := a.store.Cfg.SubV6 && r.URL.Query().Get("v6") == "1"
 	if !m.Disabled {
-		links = a.userLinks(root, m.Email, a.subLinkHost(r))
+		links = a.userLinksV(root, m.Email, a.subLinkHost(r), v6)
 	}
 	if wantsSubPage(r) {
 		a.serveSubPage(w, r, m, links)
@@ -877,7 +890,7 @@ func (a *App) handleSub(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("XO-Subs", strings.Join(all, ","))
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte("XRay One · "+m.Email)))
+	w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte("XRay One · "+m.Email+map[bool]string{true: " · IPv6"}[v6])))
 	w.Header().Set("Profile-Update-Interval", "12")
 	w.Header().Set("Subscription-Userinfo", "upload="+itoa(m.Up)+"; download="+itoa(m.Down)+"; total="+itoa(m.LimitBytes)+"; expire="+itoa(m.ExpiryUnix))
 	if !m.Disabled {
@@ -1024,13 +1037,26 @@ func subLinks(direct string, relayLinks []string, relays []Relay) []string {
 // userLinks is what a client's subscription holds (tunneled inbounds give
 // only their tunnel links).
 func (a *App) userLinks(root *OMap, email, host string) []string {
+	return a.userLinksV(root, email, host, false)
+}
+
+// userLinksV with v6: the IPv6 subscription, only tunneled inbounds, each
+// through its middle servers' IPv6.
+func (a *App) userLinksV(root *OMap, email, host string, v6 bool) []string {
 	var links []string
 	for i, v := range asArr(root.Get("inbounds")) {
 		ib := asMap(v)
 		for _, cv := range clientsOf(ib) {
 			c := asMap(cv)
 			if asStr(c.Get("email")) == email {
-				relays := a.relaysFor(inboundID(ib, i))
+				relays := a.relaysForV(inboundID(ib, i), v6)
+				if v6 {
+					if len(relays) > 0 {
+						_, rl := ClientLinks(ib, c, host, relays)
+						links = append(links, rl...)
+					}
+					continue
+				}
 				l, rl := ClientLinks(ib, c, host, relays)
 				links = append(links, subLinks(l, rl, relays)...)
 			}
