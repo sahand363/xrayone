@@ -237,6 +237,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/ipsiphon", a.api(a.handleIpsGet))
 	mux.HandleFunc("POST /api/ipsiphon/domains", a.api(a.handleIpsDomains))
 	mux.HandleFunc("POST /api/ipsiphon/model", a.api(a.handleIpsModel))
+	mux.HandleFunc("POST /api/ipsiphon/calls", a.api(a.handleIpsCalls))
 	mux.HandleFunc("POST /api/ipsiphon/switch", a.api(a.handleIpsSwitch))
 	mux.HandleFunc("POST /api/ipsiphon/test", a.api(a.handleIpsTest))
 	mux.HandleFunc("POST /api/ipsiphon/psiphon/remove", a.api(a.handlePsxRemove))

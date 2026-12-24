@@ -442,3 +442,56 @@ func TestPvPick(t *testing.T) {
 		t.Fatal("no NL server")
 	}
 }
+
+// Calls (UDP): block by default; warp sends non-DNS UDP of exit inbounds
+// and extra configs to WARP only while WARP's outbound is in the config,
+// else back to the blackhole (never direct). DNS keeps its exit.
+func TestIpsCallsWarp(t *testing.T) {
+	udpOuts := func(root *OMap) map[string]string {
+		m := map[string]string{}
+		for _, r := range asArr(asMap(root.Get("routing")).Get("rules")) {
+			rr := asMap(r)
+			m[asStr(rr.Get("ruleTag"))] = asStr(rr.Get("outboundTag"))
+		}
+		return m
+	}
+	root := ipsExtraRoot(t)
+	p := &IpsSettings{Routes: map[string]string{"t": "wg-gb"}, Ports: map[string]int{"wg-gb": 41105},
+		live: map[string]int{"psi-ca": 40201, "wg-gb": 41105}, cx: map[string]bool{"ali": true}, Calls: ipsCallsWarp}
+	// WARP off: block
+	setIpsParts(root, p)
+	m := udpOuts(root)
+	if m["xo-ips-wg-gb-udp"] != ipsBlock || m["xo-ips-psi-ca-uudp"] != ipsBlock || !strings.Contains(obTags(root), ipsBlock) {
+		t.Fatalf("warp off must block: %v", m)
+	}
+	// WARP on: warp
+	setWarpParts(root, &WarpSettings{On: true, Acct: &WarpAccount{Secret: "s", PeerPub: "p", Addr4: "172.16.0.2"}})
+	setIpsParts(root, p)
+	m = udpOuts(root)
+	if m["xo-ips-wg-gb-udp"] != warpOut || m["xo-ips-psi-ca-uudp"] != warpOut {
+		t.Fatalf("warp on: %v", m)
+	}
+	if m["xo-ips-wg-gb-dns"] != ipsDNS+"wg-gb" || m["xo-ips-psi-ca-udns"] != ipsDNS+"psi-ca" || m["xo-ips-wg-gb-in"] != "xo-ips-wg-gb" {
+		t.Fatalf("dns/tcp must keep the exit: %v", m)
+	}
+	// setting block with WARP on: block
+	q := *p
+	q.Calls = ""
+	setIpsParts(root, &q)
+	if m = udpOuts(root); m["xo-ips-wg-gb-udp"] != ipsBlock || m["xo-ips-psi-ca-uudp"] != ipsBlock {
+		t.Fatalf("block mode: %v", m)
+	}
+	// WARP turned off again (hook runs after setWarpParts): block
+	setIpsParts(root, p)
+	setWarpParts(root, &WarpSettings{On: false})
+	setIpsParts(root, p)
+	m = udpOuts(root)
+	if m["xo-ips-wg-gb-udp"] != ipsBlock || strings.Contains(obTags(root), warpOut+",") || hasOutbound(root, warpOut) {
+		t.Fatalf("after warp off: %v %s", m, obTags(root))
+	}
+	for k, v := range m {
+		if strings.HasSuffix(k, "udp") && v != ipsBlock {
+			t.Fatalf("%s -> %s", k, v)
+		}
+	}
+}

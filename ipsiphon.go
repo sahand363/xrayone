@@ -22,8 +22,11 @@ package main
 //     <resolver>:53 sent through the same exit (rewrite* + rule action
 //     "direct" are needed on Xray 25+, or A/AAAA queries go to the server's
 //     own resolver),
-//   - any other UDP is blocked (the SOCKS servers have no UDP, so apps fall
-//     back to TCP fast),
+//   - any other UDP (voice/video calls, QUIC, games) follows the "Calls
+//     (UDP)" setting: blocked (default; the SOCKS servers have no UDP, so
+//     apps fall back to TCP fast) or sent to the panel's WARP outbound. WARP
+//     is used only while its outbound is in the config (WARP card on); when
+//     WARP is off the rules point back to the blackhole, never to direct.
 //   - the rest goes to the exit's SOCKS outbound.
 // There is no fallback outbound: when an exit is down, switched off, or its
 // whole model is off, its inbounds and extra configs fail closed (blocked)
@@ -75,6 +78,9 @@ type IpsSettings struct {
 	ModelOff map[string]bool `json:"modelOff,omitempty"`
 	// Off: one exit's switch is off (exit id).
 	Off map[string]bool `json:"off,omitempty"`
+	// Calls: where non-DNS UDP of country-exit traffic goes: "" (block)
+	// or "warp" (the panel's WARP outbound, only while WARP is on).
+	Calls string `json:"calls,omitempty"`
 
 	live map[string]int  // exits that are on now: id -> port (set by ipsPlan)
 	cx   map[string]bool // clients with per-country configs (set by ipsPlan)
@@ -88,7 +94,7 @@ func (s *Store) ipsCopy() IpsSettings {
 
 func (p IpsSettings) clone() IpsSettings {
 	n := IpsSettings{Routes: map[string]string{}, Domains: map[string][]string{}, Ports: map[string]int{}, WGExpiry: map[string]string{},
-		ModelOff: map[string]bool{}, Off: map[string]bool{}}
+		ModelOff: map[string]bool{}, Off: map[string]bool{}, Calls: p.Calls}
 	for k, v := range p.Routes {
 		n.Routes[k] = v
 	}
@@ -273,6 +279,12 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 			obs = append(obs, v)
 		}
 	}
+	// non-DNS UDP: blackhole, or WARP when the setting asks for it and
+	// WARP's outbound is in this config (never direct)
+	udpOut := ipsBlock
+	if p != nil && p.Calls == ipsCallsWarp && hasOutbound(root, warpOut) {
+		udpOut = warpOut
+	}
 	needBlock := len(dead) > 0
 	for _, id := range used {
 		out := ipsPrefix + id
@@ -284,7 +296,7 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 			"rewriteNetwork", "tcp", "rewriteAddress", dns, "rewritePort", 53,
 			"rules", []any{om("action", "direct")}),
 			"streamSettings", om("sockopt", om("dialerProxy", out))))
-		if len(ins[id]) > 0 || len(users[id]) > 0 {
+		if (len(ins[id]) > 0 || len(users[id]) > 0) && udpOut == ipsBlock {
 			needBlock = true
 		}
 	}
@@ -317,7 +329,7 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 		if u := users[id]; len(u) > 0 {
 			ours = append(ours,
 				om("type", "field", "ruleTag", ipsPrefix+id+"-udns", "user", u, "network", "udp", "port", "53", "outboundTag", ipsDNS+id),
-				om("type", "field", "ruleTag", ipsPrefix+id+"-uudp", "user", u, "network", "udp", "outboundTag", ipsBlock),
+				om("type", "field", "ruleTag", ipsPrefix+id+"-uudp", "user", u, "network", "udp", "outboundTag", udpOut),
 				om("type", "field", "ruleTag", ipsPrefix+id+"-user", "user", u, "outboundTag", ipsPrefix+id))
 		}
 	}
@@ -326,7 +338,7 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 		if in := ins[id]; len(in) > 0 {
 			ours = append(ours,
 				om("type", "field", "ruleTag", ipsPrefix+id+"-dns", "inboundTag", in, "network", "udp", "port", "53", "outboundTag", ipsDNS+id),
-				om("type", "field", "ruleTag", ipsPrefix+id+"-udp", "inboundTag", in, "network", "udp", "outboundTag", ipsBlock),
+				om("type", "field", "ruleTag", ipsPrefix+id+"-udp", "inboundTag", in, "network", "udp", "outboundTag", udpOut),
 				om("type", "field", "ruleTag", ipsPrefix+id+"-in", "inboundTag", in, "outboundTag", ipsPrefix+id))
 		}
 	}
@@ -339,6 +351,18 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 		}
 	}
 	rt.Set("rules", ipsInsert(rest, ours))
+}
+
+const ipsCallsWarp = "warp"
+
+// hasOutbound: root has an outbound with this tag.
+func hasOutbound(root *OMap, tag string) bool {
+	for _, v := range asArr(root.Get("outbounds")) {
+		if asStr(asMap(v).Get("tag")) == tag {
+			return true
+		}
+	}
+	return false
 }
 
 // ipsInsert puts our rules right after the last xo-tunnel rule.
@@ -710,8 +734,50 @@ func (a *App) handleIpsGet(w http.ResponseWriter, r *http.Request) {
 			tr[k] = map[string]any{"err": v.City}
 		}
 	}
+	calls := "block"
+	if ps.Calls == ipsCallsWarp {
+		calls = ipsCallsWarp
+	}
+	warpOn := ws.On && ws.Acct != nil
 	writeJSONResp(w, 200, map[string]any{"exits": exits, "blocked": blocked, "job": ipsJobView(), "models": models, "traces": tr,
+		"calls": calls, "warpOn": warpOn, "callsWarpLive": calls == ipsCallsWarp && warpOn,
 		"psiphon": psxInfo(ps), "wireguard": wgInfo(ps), "proton": pvInfo(ps)})
+}
+
+// handleIpsCalls: the "Calls (UDP)" setting: block (default) or warp.
+// WARP can be picked only while the WARP card is on (and answering).
+func (a *App) handleIpsCalls(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+		fail(w, 400, errors.New("bad request"))
+		return
+	}
+	ps := a.store.ipsCopy()
+	switch b.Mode {
+	case "block", "":
+		ps.Calls = ""
+	case ipsCallsWarp:
+		ws := a.store.warpCopy()
+		if !ws.On || ws.Acct == nil {
+			fail(w, 400, errors.New("turn WARP on first (WARP card)"))
+			return
+		}
+		if ws.Probe > 0 && !warpReady(ws.Probe, 10*time.Second) {
+			fail(w, 502, errors.New("WARP is not answering now; UDP stays blocked"))
+			return
+		}
+		ps.Calls = ipsCallsWarp
+	default:
+		fail(w, 400, errors.New("mode must be block or warp"))
+		return
+	}
+	if err := a.applyIps(ps); err != nil {
+		fail(w, 500, err)
+		return
+	}
+	a.handleIpsGet(w, r)
 }
 
 // handleIpsModel: a model's master switch. Off stops the model's own

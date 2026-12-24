@@ -91,3 +91,20 @@ func TestWarpProbe(t *testing.T) {
 		t.Fatal("probe not removed")
 	}
 }
+
+// the WARP outbound is userspace (no kernel tun on the host) and uses the
+// endpoint the panel found working
+func TestWarpEndpointUserspace(t *testing.T) {
+	root := ipsTestRoot(t)
+	ws := &WarpSettings{On: true, Acct: &WarpAccount{Secret: "s", PeerPub: "p", Addr4: "172.16.0.2"}}
+	setWarpParts(root, ws)
+	s := string(EncodeIndent(root))
+	if !strings.Contains(s, `"noKernelTun": true`) || !strings.Contains(s, `"endpoint": "162.159.192.1:2408"`) {
+		t.Fatalf("default: %s", s)
+	}
+	ws.Endpoint = "162.159.192.1:4500"
+	setWarpParts(root, ws)
+	if s := string(EncodeIndent(root)); !strings.Contains(s, `"endpoint": "162.159.192.1:4500"`) || strings.Count(s, `"tag": "xo-warp"`) != 1 {
+		t.Fatalf("endpoint: %s", s)
+	}
+}

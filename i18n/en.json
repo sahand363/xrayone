@@ -593,7 +593,7 @@
  "panel.ipsInstalling": "Installing… this can take a minute.",
  "panel.ipsDelQ": "Delete the files of the {cc} Psiphon exit?",
  "panel.ipsT": "Exits",
- "panel.ipsH": "Country exits for your inbounds. Each exit is a local SOCKS port on this server (127.0.0.1 only). Turn a whole model or one country on or off here, then pick an inbound's exit on the Inbounds page, or give a client one config per country. DNS goes through the same exit, other UDP is blocked, and when an exit is down or switched off its inbounds and configs stop (blocked) instead of leaving through this server's own address. WARP keeps its own card.",
+ "panel.ipsH": "Country exits for your inbounds. Each exit is a local SOCKS port on this server (127.0.0.1 only). Turn a whole model or one country on or off here, then pick an inbound's exit on the Inbounds page, or give a client one config per country. DNS goes through the same exit, other UDP is blocked or sent via WARP (Calls (UDP) below), and when an exit is down or switched off its inbounds and configs stop (blocked) instead of leaving through this server's own address. WARP keeps its own card.",
  "panel.ipsWarpBoth": "Also on WARP's list: {tags}. The ipsiphon exit wins for these inbounds.",
  "panel.exWarp": "WARP (WARP card)",
  "panel.exWarpOver": "also on WARP's list: ipsiphon wins",
@@ -650,5 +650,12 @@
  "panel.pvAnother": "+ another Proton account for more countries",
  "panel.pvServers": "{n} servers, load {l}%",
  "panel.cxT": "Per-country exits",
- "panel.cxH": "Adds one extra config per country exit that is on to this client's subscription (for example «Canada · Psiphon»), so the client picks the country in the app."
+ "panel.cxH": "Adds one extra config per country exit that is on to this client's subscription (for example «Canada · Psiphon»), so the client picks the country in the app.",
+ "panel.ipsCallsT": "Calls (UDP)",
+ "panel.ipsCallsH": "Voice/video calls, QUIC and games use UDP, which the country exits cannot carry. Block (default): UDP is blocked and apps fall back to TCP. WARP: UDP of country-exit traffic (inbounds and per-country configs) goes out through this panel's WARP. DNS always stays on the country exit.",
+ "panel.ipsCallsBlock": "Block",
+ "panel.ipsCallsWarp": "WARP",
+ "panel.ipsCallsNote": "UDP leaves from WARP's location",
+ "panel.ipsCallsNeedW": "Turn WARP on (WARP card) to pick WARP.",
+ "panel.ipsCallsOffW": "WARP is off, so UDP is blocked now (never sent direct)."
 }

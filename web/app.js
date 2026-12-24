@@ -1362,6 +1362,7 @@ async function saveWarp(renew) {
       inbounds: [...$("#warpIns").querySelectorAll("input:checked")].map((i) => i.value),
       ...($("#warpForm").license.value.trim() ? { license: $("#warpForm").license.value.trim() } : {}) }));
     toast(t("saved"));
+    loadIps().catch(() => {}); // Calls (UDP) follows WARP
     if ($("#warpOn").checked) loadWarp(true).catch(() => {});
   } catch (e) {
     if (/trace|timeout|deadline|reset by peer|answer/i.test(e.message || "")) e.message += " — " + t("warpRetry");
@@ -1438,6 +1439,11 @@ function showIps(p) {
   h += `<div id="pvForm" class="pvform"></div>`;
   $("#ipsPV").innerHTML = h;
   pvRenderForm();
+  // Calls (UDP): block or WARP
+  const calls = p.calls === "warp" ? "warp" : "block", wOn = !!p.warpOn;
+  $("#ipsCalls").innerHTML = `<div class="ipshead"><div><h4 class="ipssub">${esc(t("ipsCallsT"))}</h4><p class="muted small">${esc(t("ipsCallsH"))}</p></div>
+    <select id="ipsCallsSel" aria-label="${esc(t("ipsCallsT"))}"><option value="block"${calls === "block" ? " selected" : ""}>${esc(t("ipsCallsBlock"))}</option><option value="warp"${calls === "warp" ? " selected" : ""}${wOn || calls === "warp" ? "" : " disabled"}>${esc(t("ipsCallsWarp"))}</option></select></div>
+    ${calls === "warp" && wOn ? `<p class="small warn-text">${esc(t("ipsCallsNote"))}</p>` : ""}${calls === "warp" && !wOn ? `<p class="small err">${esc(t("ipsCallsOffW"))}</p>` : ""}${!wOn && calls !== "warp" ? `<p class="muted small">${esc(t("ipsCallsNeedW"))}</p>` : ""}`;
   const bl = p.blocked || [];
   $("#ipsBlocked").classList.toggle("hidden", !bl.length);
   $("#ipsBlocked").textContent = bl.length ? t("ipsBlockedL").replace("{list}", bl.join(", ")) : "";
@@ -1525,6 +1531,12 @@ $("#ipsPV").addEventListener("click", guard(async (e) => {
   }
 }));
 async function loadIps() { showIps(await api("GET", "api/ipsiphon")); }
+$("#ipsCalls").addEventListener("change", guard(async (e) => {
+  const sel = e.target.closest("#ipsCallsSel"); if (!sel) return;
+  sel.disabled = true;
+  try { showIps(await api("POST", "api/ipsiphon/calls", { mode: sel.value })); refreshInbounds(); toast(t("saved")); }
+  catch (err) { loadIps().catch(() => {}); throw err; }
+}));
 $("#ipsCard").addEventListener("change", guard(async (e) => {
   const m = e.target.closest("input[data-model]");
   const s = e.target.closest("input[data-sw]");
