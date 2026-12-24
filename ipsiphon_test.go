@@ -1,7 +1,7 @@
 package main
 
 import (
-	"net/http/httptest"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,9 +117,13 @@ func TestIpsFailClosed(t *testing.T) {
 	if s := string(EncodeIndent(root)); strings.Contains(s, "fallback") || strings.Contains(s, "balancer") {
 		t.Fatal("no fallback expected")
 	}
+	// an exit with no port (gone / off) blocks its inbound
 	setIpsParts(root, &IpsSettings{Routes: map[string]string{"c": "wg-fi"}})
-	if strings.Contains(string(EncodeIndent(root)), "xo-ips") {
-		t.Fatal("rule without port")
+	if got := strings.Join(ruleTags(root), ","); !strings.Contains(got, "xo-ips-off-in") || strings.Contains(got, "xo-ips-wg-fi") {
+		t.Fatalf("dead exit not blocked: %s", got)
+	}
+	if !strings.Contains(obTags(root), "xo-ips-block") {
+		t.Fatal("block outbound missing")
 	}
 	setIpsParts(root, &IpsSettings{Routes: map[string]string{"c": "../x"}, Ports: map[string]int{"../x": 1}})
 	if strings.Contains(string(EncodeIndent(root)), "xo-ips") {
@@ -130,7 +134,7 @@ func TestIpsFailClosed(t *testing.T) {
 func TestIpsExitOf(t *testing.T) {
 	ps := IpsSettings{Routes: map[string]string{"a": "psi-ca", "b": "wg-nl"}}
 	for tag, want := range map[string]string{"a": "ips:psi-ca", "b": "ips:wg-nl", "x": "direct"} {
-		if got := ipsExitOf(tag, ps); got != want {
+		if got := ipsExitOf(tag, ps, WarpSettings{}); got != want {
 			t.Fatalf("%s: %s want %s", tag, got, want)
 		}
 	}
@@ -144,28 +148,12 @@ func TestIpsExitOf(t *testing.T) {
 	}
 }
 
-func TestPsxList(t *testing.T) {
-	d := t.TempDir()
-	os.WriteFile(filepath.Join(d, "exits.list"), []byte("ca:40101\njunk\njp:40106\nca:1\nXX:5\n"), 0o644)
-	l := psxList(d)
-	if len(l) != 2 || l[0] != (psxExit{"ca", 40101}) || l[1] != (psxExit{"jp", 40106}) {
-		t.Fatalf("%v", l)
-	}
-	if err := psxWriteList(d, []psxExit{{"jp", 40106}, {"ca", 40101}, {"fi", 40102}}); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(d, "exits.list"))
-	if string(b) != "ca:40101\nfi:40102\njp:40106\n" {
-		t.Fatalf("%q", b)
-	}
-}
-
 func TestIpsCountries(t *testing.T) {
 	var got []string
 	for _, c := range psxCountries {
 		got = append(got, c.CC)
 	}
-	if strings.Join(got, ",") != "ca,fi,sg,jp,nl,us,se" {
+	if strings.Join(got, ",") != "ca,us,gb,fr,de,be,ch,se,dk,at" {
 		t.Fatalf("psiphon list %v", got)
 	}
 	got = nil
@@ -186,11 +174,18 @@ func TestIpsPrune(t *testing.T) {
 }
 
 func TestIpsEmbedded(t *testing.T) {
-	s := string(psxScript)
-	for _, k := range []string{"DIR=/opt/psiphon-exits", "psiphon-exit-$cc", "uninstall_exits", "x86_64"} {
-		if !strings.Contains(s, k) {
-			t.Fatalf("psiphon script lacks %q", k)
+	u := psxUnitText("jp", 40210)
+	for _, k := range []string{"ExecStartPre=/usr/bin/find /opt/psiphon-exits/xo/jp -mindepth 1 -maxdepth 1 ! -name psiphon.config -exec rm -rf {} +",
+		"MemoryMax=60M", "-config /opt/psiphon-exits/xo/jp/psiphon.config"} {
+		if !strings.Contains(u, k) {
+			t.Fatalf("psiphon unit lacks %q", k)
 		}
+	}
+	if c := psxConfig("jp", 40210); !strings.Contains(c, `"EgressRegion": "JP"`) || !strings.Contains(c, `"ListenInterface": "lo"`) || !strings.Contains(c, `"LocalSocksProxyPort": 40210`) {
+		t.Fatalf("psiphon config %s", c)
+	}
+	if !strings.Contains(psxWatchdog, "systemctl restart") || strings.Contains(psxWatchdog, "psiphon-exit-$") {
+		t.Fatal("watchdog must restart only the panel's own exits")
 	}
 	h := string(hrScript)
 	for _, k := range []string{"COMMIT=8b17b6aabb46d094b3bbaa5b771b0b700946bb7e", "codeload.github.com/icubaby/HideRoute", "sha256sum -c", "patch -p1", "verify"} {
@@ -306,9 +301,9 @@ func TestPtyRun(t *testing.T) {
 	}
 }
 
-// Psiphon install is refused off amd64 (its Linux client is x86_64-only)
+// Psiphon is refused off amd64 (its Linux client is x86_64-only)
 func TestPsxArch(t *testing.T) {
-	info := psxInfo()
+	info := psxInfo(IpsSettings{})
 	if runtime.GOARCH == "amd64" {
 		if info["archOK"] != true {
 			t.Fatal("amd64 must allow Psiphon")
@@ -318,9 +313,132 @@ func TestPsxArch(t *testing.T) {
 	if info["archOK"] != false || info["archMsg"] == nil {
 		t.Fatalf("%v", info)
 	}
-	rec := httptest.NewRecorder()
-	(&App{}).handlePsxInstall(rec, httptest.NewRequest("POST", "/api/ipsiphon/psiphon/install", strings.NewReader(`{"exits":[{"cc":"ca","port":40101}]}`)))
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "x86_64") {
-		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	if err := psxEnsureBase(); err == nil || !strings.Contains(err.Error(), "x86_64") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// a plan: exits that are on get rules; a route to one that is off is blocked
+func TestIpsPlanLive(t *testing.T) {
+	root := ipsTestRoot(t)
+	p := &IpsSettings{Routes: map[string]string{"a": "psi-ca", "b": "pv-pl"}, Ports: map[string]int{"psi-ca": 40201, "pv-pl": 42107},
+		live: map[string]int{"psi-ca": 40201}}
+	setIpsParts(root, p)
+	got := strings.Join(ruleTags(root), ",")
+	if !strings.Contains(got, "xo-ips-psi-ca-in") || strings.Contains(got, "xo-ips-pv-pl-in") || !strings.Contains(got, "xo-ips-off-in") {
+		t.Fatalf("%s", got)
+	}
+	p.live["pv-pl"] = 42107
+	setIpsParts(root, p)
+	s := string(EncodeIndent(root))
+	if !strings.Contains(s, `"rewriteAddress": "10.2.0.1"`) || !strings.Contains(s, `"port": 42107`) || strings.Contains(s, "xo-ips-off-in") {
+		t.Fatalf("proton exit: %s", s)
+	}
+}
+
+func ipsExtraRoot(t *testing.T) *OMap {
+	v, err := ParseOrdered([]byte(`{"inbounds":[{"tag":"api","port":1,"protocol":"dokodemo-door"},
+	{"tag":"r","port":2,"protocol":"vless","settings":{"clients":[{"id":"11111111-1111-4111-8111-111111111111","email":"ali","flow":"xtls-rprx-vision"},{"id":"22222222-2222-4222-8222-222222222222","email":"bob"}]}},
+	{"tag":"t","port":3,"protocol":"trojan","settings":{"clients":[{"password":"pw","email":"ali"},{"password":"pw2","email":"eve"}]}}],
+	"api":{"tag":"api"},"outbounds":[{"protocol":"freedom","tag":"direct"}],"routing":{"rules":[]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return asMap(v)
+}
+
+// per-country configs: one hidden client per exit that is on, on the
+// client's first VLESS/VMess/Trojan inbound, stable secrets, user rules
+func TestIpsExtras(t *testing.T) {
+	root := ipsExtraRoot(t)
+	p := &IpsSettings{live: map[string]int{"psi-ca": 40201, "wg-gb": 41105}, cx: map[string]bool{"ali": true, "eve": true}}
+	setIpsParts(root, p)
+	s1 := string(EncodeIndent(root))
+	setIpsParts(root, p)
+	if s2 := string(EncodeIndent(root)); s1 != s2 {
+		t.Fatal("not idempotent")
+	}
+	var emails []string
+	ids := map[string]string{}
+	for _, v := range asArr(root.Get("inbounds")) {
+		for _, c := range clientsOf(asMap(v)) {
+			e := asStr(asMap(c).Get("email"))
+			emails = append(emails, asStr(asMap(v).Get("tag"))+":"+e)
+			ids[e] = asStr(asMap(c).Get("id")) + asStr(asMap(c).Get("password"))
+		}
+	}
+	want := "r:ali,r:bob,r:ali~psi-ca,r:ali~wg-gb,t:ali,t:eve,t:eve~psi-ca,t:eve~wg-gb"
+	if strings.Join(emails, ",") != want {
+		t.Fatalf("clients\n got %s\nwant %s", strings.Join(emails, ","), want)
+	}
+	if ids["ali~psi-ca"] == ids["ali"] || ids["ali~psi-ca"] == ids["ali~wg-gb"] || len(ids["ali~psi-ca"]) != 36 || len(ids["eve~psi-ca"]) != 32 {
+		t.Fatalf("secrets %v", ids)
+	}
+	if ids["ali~psi-ca"] != ipsDeriveUUID("11111111-1111-4111-8111-111111111111", "psi-ca") {
+		t.Fatal("secret not derived")
+	}
+	got := strings.Join(ruleTags(root), ",")
+	if !strings.HasPrefix(got, "xo-ips-psi-ca-udns,xo-ips-psi-ca-uudp,xo-ips-psi-ca-user,xo-ips-wg-gb-udns") {
+		t.Fatalf("rules %s", got)
+	}
+	if !strings.Contains(s1, `"flow": "xtls-rprx-vision"`) || strings.Count(s1, "xtls-rprx-vision") != 3 {
+		t.Fatal("extra vless clients keep the flow")
+	}
+	// client off (not in cx) or exit off: extras go
+	p.cx = map[string]bool{"eve": true}
+	p.live = map[string]int{"psi-ca": 40201}
+	setIpsParts(root, p)
+	s := string(EncodeIndent(root))
+	if strings.Contains(s, "ali~") || strings.Contains(s, "wg-gb") || !strings.Contains(s, "eve~psi-ca") {
+		t.Fatalf("stale extras: %s", s)
+	}
+	setIpsParts(root, nil)
+	if s := string(EncodeIndent(root)); strings.Contains(s, "~") || strings.Contains(s, "xo-ips") {
+		t.Fatalf("not removed: %s", s)
+	}
+	if b, id := extraBase("ali~pv-pl"); b != "ali" || id != "pv-pl" || !isExtraEmail("a~b") || isExtraEmail("ali") || reEmail.MatchString("a~b") {
+		t.Fatal("names")
+	}
+	if l := ipsExtraLabel("ali", "pv-pl"); l != "ali · 🇵🇱 Poland · WireGuard·Proton" {
+		t.Fatalf("label %q", l)
+	}
+}
+
+// Proton keys: X25519 from the Ed25519 seed (as Proton's client), and the
+// helper Xray has no way out but the tunnel
+func TestPvKeysAndHelper(t *testing.T) {
+	pemS, sk, pk, err := pvKeys()
+	if err != nil || !strings.HasPrefix(pemS, "-----BEGIN PUBLIC KEY-----") || len(sk) != 32 || len(pk) != 32 {
+		t.Fatalf("%v %d %d", err, len(sk), len(pk))
+	}
+	if sk[0]&7 != 0 || sk[31]&128 != 0 || sk[31]&64 == 0 {
+		t.Fatal("not clamped")
+	}
+	c := &pvCountry{CC: "pl", Key: "k", PeerPub: "p", EntryIP: "1.2.3.4"}
+	s := string(pvHelperConfig(c, 42107))
+	for _, k := range []string{`"noKernelTun": true`, `"listen": "127.0.0.1"`, `"port": 42107`, `"address": "10.2.0.1"`, `"endpoint": "1.2.3.4:51820"`} {
+		if !strings.Contains(s, k) {
+			t.Fatalf("helper lacks %s: %s", k, s)
+		}
+	}
+	if strings.Contains(s, "freedom") {
+		t.Fatal("helper must have no direct outbound")
+	}
+	if pvPortOf("pl") != 42107 || pvPortOf("xx") != 0 || len(pvCountries) != 10 {
+		t.Fatal("countries")
+	}
+}
+
+func TestPvPick(t *testing.T) {
+	var free []pvLogical
+	_ = json.Unmarshal([]byte(`[{"Name":"PL#1","ExitCountry":"PL","Status":1,"Load":80,"Servers":[{"EntryIP":"1.1.1.1","X25519PublicKey":"a","Status":1}]},
+	{"Name":"PL#2","ExitCountry":"PL","Status":1,"Load":20,"Servers":[{"EntryIP":"2.2.2.2","X25519PublicKey":"","Status":1},{"EntryIP":"3.3.3.3","X25519PublicKey":"b","Status":1}]},
+	{"Name":"PL#3","ExitCountry":"PL","Status":0,"Load":1,"Servers":[{"EntryIP":"4.4.4.4","X25519PublicKey":"c","Status":1}]}]`), &free)
+	l, i, ok := pvPick(free, "pl")
+	if !ok || l.Name != "PL#2" || l.Servers[i].EntryIP != "3.3.3.3" {
+		t.Fatalf("%v %d %v", l.Name, i, ok)
+	}
+	if _, _, ok := pvPick(free, "nl"); ok {
+		t.Fatal("no NL server")
 	}
 }

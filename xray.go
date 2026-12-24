@@ -234,7 +234,7 @@ func (s *ConfigStore) Mutate(fn func(root *OMap) error) error {
 	if err := fn(root); err != nil {
 		return err
 	}
-	ipsFirst(root) // ipsiphon rules stay ahead of WARP's (ipsiphon.go)
+	ipsHook(root) // ipsiphon parts follow the current state (ipsiphon.go)
 	out := EncodeIndent(root)
 	if bytes.Equal(out, orig) {
 		return nil

@@ -1,280 +1,288 @@
 package main
 
-// ipsiphon, Psiphon model: one Psiphon client per country (systemd unit
-// psiphon-exit-<cc>, SOCKS5 127.0.0.1:<port>) installed by the embedded
-// ipsiphon-psiphon.sh into /opt/psiphon-exits. Exits already installed there
-// (by hand or by another panel) are adopted as they are and never restarted.
+// ipsiphon, Psiphon model: the panel's own Psiphon clients, one per country
+// (unit xo-psiphon-<cc>, SOCKS5 127.0.0.1:<port>, files in
+// /opt/psiphon-exits/xo/<cc>). They are separate from any psiphon-exit-*
+// units another panel or script runs on the server (those are never read,
+// restarted or changed from here).
+//
+// Restart fix: some regions (IT, JP, BR in our tests) never reconnect after
+// a plain restart because Psiphon keeps tactics from the first connect in its
+// datastore. Every start therefore wipes the country's datastore
+// (ExecStartPre; it reconnects in 2-7 s), and the watchdog restarts an exit
+// on its first failed check (two tries 10 s apart, every 2 minutes).
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"sort"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
-//go:embed ipsiphon-psiphon.sh
-var psxScript []byte
-
-const (
-	psxDir  = "/opt/psiphon-exits"
-	psxUnit = "psiphon-exit-" // systemd unit prefix (set by the script)
+var (
+	psxDir     = "/opt/psiphon-exits/xo" // the panel's own exits
+	psxShared  = "/opt/psiphon-exits/psiphon-tunnel-core"
+	psxUnitDir = "/etc/systemd/system"
 )
 
-// psxCountries: the Psiphon EgressRegions we tested, each with its port.
+const (
+	psxUnit   = "xo-psiphon-"
+	psxBinURL = "https://raw.githubusercontent.com/Psiphon-Labs/psiphon-tunnel-core-binaries/master/linux/psiphon-tunnel-core-x86_64"
+)
+
+// psxCountries: the 10 Psiphon EgressRegions picked from a 27-country test
+// (speed, latency, stable IP, clean restarts), each with its own port.
 var psxCountries = []struct {
 	CC   string `json:"cc"`
 	Name string `json:"name"`
 	Port int    `json:"port"`
 }{
-	{"ca", "Canada", 40101}, {"fi", "Finland", 40102}, {"sg", "Singapore", 40105}, {"jp", "Japan", 40106},
-	{"nl", "Netherlands", 40107}, {"us", "United States", 40108}, {"se", "Sweden", 40109},
+	{"ca", "Canada", 40201}, {"us", "United States", 40202}, {"gb", "United Kingdom", 40203}, {"fr", "France", 40204},
+	{"de", "Germany", 40205}, {"be", "Belgium", 40206}, {"ch", "Switzerland", 40207}, {"se", "Sweden", 40208},
+	{"dk", "Denmark", 40209}, {"at", "Austria", 40210},
 }
 
-func psxKnown(cc string) bool {
+func psxPortOf(cc string) int {
 	for _, c := range psxCountries {
 		if c.CC == cc {
-			return true
+			return c.Port
 		}
 	}
-	return false
+	return 0
 }
 
 // psxArchOK: Psiphon publishes its Linux client for x86_64 only.
 func psxArchOK() bool { return runtime.GOARCH == "amd64" }
 
-type psxExit struct {
-	CC   string `json:"cc"`
-	Port int    `json:"port"`
+func psxInstalled(cc string) bool {
+	_, e1 := os.Stat(filepath.Join(psxDir, cc, "psiphon.config"))
+	_, e2 := os.Stat(filepath.Join(psxUnitDir, psxUnit+cc+".service"))
+	return e1 == nil && e2 == nil
 }
 
-var (
-	psxListRe = regexp.MustCompile(`^([a-z]{2}):([0-9]{2,5})$`)
-	psxCCRe   = regexp.MustCompile(`^[a-z]{2}$`)
-)
-
-// psxList reads /opt/psiphon-exits/exits.list (also written by the script
-// when it is run by hand).
-func psxList(dir string) []psxExit {
-	b, err := os.ReadFile(filepath.Join(dir, "exits.list"))
-	if err != nil {
-		return nil
-	}
-	var out []psxExit
-	seen := map[string]bool{}
-	for _, ln := range strings.Split(string(b), "\n") {
-		m := psxListRe.FindStringSubmatch(strings.TrimSpace(ln))
-		if m == nil || seen[m[1]] {
-			continue
-		}
-		p, _ := strconv.Atoi(m[2])
-		if p < 1 || p > 65535 {
-			continue
-		}
-		seen[m[1]] = true
-		out = append(out, psxExit{m[1], p})
-	}
-	return out
-}
-
-// psxHold: the list as it was when an install started. The script empties
-// exits.list while it runs, so until it is done readers see the old list
-// plus what the script has added so far.
-var psxHold struct {
-	sync.Mutex
-	l []psxExit
-}
-
-// psxExits: the installed countries, safe to call during an install.
-func psxExits() []psxExit {
-	l := psxList(psxDir)
-	psxHold.Lock()
-	defer psxHold.Unlock()
-	if psxHold.l == nil {
-		return l
-	}
-	out := append([]psxExit{}, psxHold.l...)
-	for _, e := range l {
-		dup := false
-		for i, o := range out {
-			if o.CC == e.CC {
-				out[i], dup = e, true
-			}
-		}
-		if !dup {
-			out = append(out, e)
+// psxExits: the installed countries (on or off).
+func psxExits() []ipsExit {
+	var out []ipsExit
+	for _, c := range psxCountries {
+		if psxInstalled(c.CC) {
+			out = append(out, ipsExit{ID: ipsModelPsi + "-" + c.CC, Model: ipsModelPsi, CC: c.CC, Port: c.Port, Unit: psxUnit + c.CC})
 		}
 	}
 	return out
 }
 
-func psxWriteList(dir string, l []psxExit) error {
-	sort.Slice(l, func(i, j int) bool { return l[i].Port < l[j].Port })
-	var b strings.Builder
-	for _, e := range l {
-		fmt.Fprintf(&b, "%s:%d\n", e.CC, e.Port)
+func psxConfig(cc string, port int) string {
+	return fmt.Sprintf(`{
+ "LocalSocksProxyPort": %d,
+ "LocalHttpProxyPort": 0,
+ "EgressRegion": "%s",
+ "PropagationChannelId": "FFFFFFFFFFFFFFFF",
+ "SponsorId": "FFFFFFFFFFFFFFFF",
+ "RemoteServerListDownloadFilename": "remote_server_list",
+ "RemoteServerListSignaturePublicKey": "MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls+/39r+T6zNW7GiVpJfzq/xvL9SBH5rIFnk0RXYEYavax3WS6HOD35eTAqn8AniOwiH+DOkvgSKF2caqk/y1dfq47Pdymtwzp9ikpB1C5OfAysXzBiwVJlCdajBKvBZDerV1cMvRzCKvKwRmvDmHgphQQ7WfXIGbRbmmk6opMBh3roE42KcotLFtqp0RRwLtcBRNtCdsrVsjiI1Lqz/lH+T61sGjSjQ3CHMuZYSQJZo/KrvzgQXpkaCTdbObxHqb6/+i1qaVOfEsvjoiyzTxJADvSytVtcTjijhPEV6XskJVHE1Zgl+7rATr/pDQkw6DPCNBS1+Y6fy7GstZALQXwEDN/qhQI9kWkHijT8ns+i1vGg00Mk/6J75arLhqcodWsdeG/M/moWgqQAnlZAGVtJI1OgeF5fsPpXu4kctOfuZlGjVZXQNW34aOzm8r8S0eVZitPlbhcPiR4gT/aSMz/wd8lZlzZYsje/Jr8u/YtlwjjreZrGRmG8KMOzukV3lLmMppXFMvl4bxv6YFEmIuTsOhbLTwFgh7KYNjodLj/LsqRVfwz31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xalKxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM=",
+ "RemoteServerListUrl": "https://s3.amazonaws.com//psiphon/web/mjr4-p23r-puwl/server_list_compressed",
+ "UseIndistinguishableTLS": true,
+ "DataRootDirectory": "%s",
+ "ListenInterface": "lo",
+ "LimitTunnelProtocols": ["TLS-OSSH", "OSSH", "SSH"]
+}
+`, port, strings.ToUpper(cc), filepath.Join(psxDir, cc))
+}
+
+func psxUnitText(cc string, port int) string {
+	d := filepath.Join(psxDir, cc)
+	return fmt.Sprintf(`[Unit]
+Description=XRay One Psiphon exit %s (SOCKS5 127.0.0.1:%d)
+After=network-online.target
+Wants=network-online.target
+[Service]
+WorkingDirectory=%s
+# wipe the datastore on every start: some regions never reconnect otherwise
+ExecStartPre=/usr/bin/find %s -mindepth 1 -maxdepth 1 ! -name psiphon.config -exec rm -rf {} +
+ExecStart=%s -config %s
+Restart=always
+RestartSec=5
+MemoryMax=60M
+Nice=5
+CPUWeight=50
+[Install]
+WantedBy=multi-user.target
+`, strings.ToUpper(cc), port, d, d, filepath.Join(psxDir, "psiphon-tunnel-core"), filepath.Join(d, "psiphon.config"))
+}
+
+const psxWatchdog = `#!/bin/bash
+# XRay One: health check of the panel's Psiphon exits (xo-psiphon-*).
+# An exit that fails its check (two tries 10 s apart) is restarted at once;
+# every start wipes its datastore (ExecStartPre), which brings stuck regions back.
+for u in /etc/systemd/system/xo-psiphon-??.service; do
+  [ -e "$u" ] || continue
+  n=$(basename "$u" .service); cc=${n#xo-psiphon-}
+  systemctl is-enabled -q "$n" || continue
+  port=$(grep -o '"LocalSocksProxyPort": *[0-9]*' /opt/psiphon-exits/xo/$cc/psiphon.config | grep -o '[0-9]*$')
+  [ -n "$port" ] || continue
+  chk(){ [ "$(curl -s -o /dev/null -m 20 -w '%{http_code}' --socks5-hostname 127.0.0.1:$port https://www.gstatic.com/generate_204)" = 204 ]; }
+  if systemctl is-active -q "$n" && { chk || { sleep 10; chk; }; }; then continue; fi
+  logger -t xo-psiphon-watchdog "$cc failed its check: restart (datastore wiped)"
+  systemctl restart "$n"
+done
+`
+
+// psxEnsureBase: the binary and the watchdog timer.
+func psxEnsureBase() error {
+	if !psxArchOK() {
+		return fmt.Errorf("Psiphon's Linux client is x86_64-only; this server is %s", runtime.GOARCH)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(psxDir, 0o755); err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(dir, "exits.list"), []byte(b.String()))
-}
-
-// psxRunScript writes the embedded script next to the exits and runs it.
-func psxRunScript(dir string, to time.Duration, args ...string) (string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	p := filepath.Join(dir, "psiphon-exits.sh")
-	if err := os.WriteFile(p, psxScript, 0o700); err != nil {
-		return "", err
-	}
-	return run(to, "bash", append([]string{p}, args...)...)
-}
-
-// psxInstall adds countries. The script rewrites exits.list with only the
-// countries it was given and restarts only those, so the exits already
-// running (maybe serving another panel) are left alone and put back on the
-// list afterwards.
-func psxInstall(dir string, add []psxExit) (string, error) {
-	old := psxList(dir)
-	psxHold.Lock()
-	psxHold.l = append([]psxExit{}, old...)
-	psxHold.Unlock()
-	defer func() {
-		psxHold.Lock()
-		psxHold.l = nil
-		psxHold.Unlock()
-	}()
-	var args []string
-	for _, e := range add {
-		args = append(args, fmt.Sprintf("%s:%d", e.CC, e.Port))
-	}
-	out, err := psxRunScript(dir, 5*time.Minute, append([]string{"install"}, args...)...)
-	got := map[string]psxExit{}
-	for _, e := range old {
-		got[e.CC] = e
-	}
-	for _, e := range psxList(dir) {
-		got[e.CC] = e
-	}
-	var all []psxExit
-	for _, e := range got {
-		all = append(all, e)
-	}
-	if werr := psxWriteList(dir, all); werr != nil && err == nil {
-		err = werr
-	}
-	return out, err
-}
-
-// psxRemove takes one country away; with none left everything the script
-// installed goes.
-func psxRemove(dir, cc string) (string, error) {
-	var keep []psxExit
-	for _, e := range psxList(dir) {
-		if e.CC != cc {
-			keep = append(keep, e)
+	bin := filepath.Join(psxDir, "psiphon-tunnel-core")
+	if st, err := os.Stat(bin); err != nil || st.Size() < 1<<20 {
+		if err := psxFetchBin(bin); err != nil {
+			return err
 		}
 	}
-	if len(keep) == 0 {
-		return psxRunScript(dir, 2*time.Minute, "uninstall")
-	}
-	unit := psxUnit + cc
-	_, _ = run(30*time.Second, "systemctl", "disable", "--now", unit)
-	_ = os.Remove("/etc/systemd/system/" + unit + ".service")
-	_ = os.RemoveAll(filepath.Join(dir, cc))
+	wd := filepath.Join(psxDir, "watchdog.sh")
+	_ = os.WriteFile(wd, []byte(psxWatchdog), 0o755)
+	svc := "[Unit]\nDescription=XRay One Psiphon exits health check\n[Service]\nType=oneshot\nExecStart=/bin/bash " + wd + "\n"
+	tim := "[Unit]\nDescription=XRay One Psiphon exits health check every 2 min\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=2min\n[Install]\nWantedBy=timers.target\n"
+	_ = os.WriteFile(filepath.Join(psxUnitDir, "xo-psiphon-watchdog.service"), []byte(svc), 0o644)
+	_ = os.WriteFile(filepath.Join(psxUnitDir, "xo-psiphon-watchdog.timer"), []byte(tim), 0o644)
 	_, _ = run(20*time.Second, "systemctl", "daemon-reload")
-	return "removed " + cc, psxWriteList(dir, keep)
+	_, _ = run(20*time.Second, "systemctl", "enable", "--now", "xo-psiphon-watchdog.timer")
+	return nil
+}
+
+// psxFetchBin copies the client another install on this server already
+// downloaded (read only), or downloads it from Psiphon's GitHub.
+func psxFetchBin(dst string) error {
+	tmp := dst + ".tmp"
+	defer os.Remove(tmp)
+	if in, err := os.Open(psxShared); err == nil {
+		out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			in.Close()
+			return err
+		}
+		_, err = io.Copy(out, in)
+		in.Close()
+		out.Close()
+		if err == nil {
+			return os.Rename(tmp, dst)
+		}
+	}
+	cl := &http.Client{Timeout: 3 * time.Minute}
+	resp, err := cl.Get(psxBinURL)
+	if err != nil {
+		return fmt.Errorf("downloading psiphon-tunnel-core: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("downloading psiphon-tunnel-core: HTTP %d", resp.StatusCode)
+	}
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(out, io.LimitReader(resp.Body, 200<<20))
+	out.Close()
+	if err != nil || n < 1<<20 {
+		return errors.New("downloading psiphon-tunnel-core: short file")
+	}
+	return os.Rename(tmp, dst)
+}
+
+// psxInstall writes one country's files (not started).
+func psxInstall(cc string) error {
+	port := psxPortOf(cc)
+	if port == 0 {
+		return fmt.Errorf("unknown Psiphon country %q", cc)
+	}
+	if err := psxEnsureBase(); err != nil {
+		return err
+	}
+	d := filepath.Join(psxDir, cc)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	if !psxInstalled(cc) && !portFree(port) {
+		return fmt.Errorf("%s: port %d is already in use on this server", strings.ToUpper(cc), port)
+	}
+	if err := os.WriteFile(filepath.Join(d, "psiphon.config"), []byte(psxConfig(cc, port)), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(psxUnitDir, psxUnit+cc+".service"), []byte(psxUnitText(cc, port)), 0o644); err != nil {
+		return err
+	}
+	_, err := run(20*time.Second, "systemctl", "daemon-reload")
+	return err
+}
+
+// psxRemove takes one country away completely.
+func psxRemove(cc string) {
+	_, _ = run(30*time.Second, "systemctl", "disable", "--now", psxUnit+cc)
+	_ = os.Remove(filepath.Join(psxUnitDir, psxUnit+cc+".service"))
+	_ = os.RemoveAll(filepath.Join(psxDir, cc))
+	_, _ = run(20*time.Second, "systemctl", "daemon-reload")
 }
 
 // psxInfo: the Psiphon model's part of GET /api/ipsiphon.
-func psxInfo() map[string]any {
-	m := map[string]any{"countries": psxCountries, "dir": psxDir, "arch": runtime.GOARCH, "archOK": psxArchOK()}
+func psxInfo(ps IpsSettings) map[string]any {
+	m := map[string]any{"dir": psxDir, "arch": runtime.GOARCH, "archOK": psxArchOK()}
 	if !psxArchOK() {
-		m["archMsg"] = "Psiphon's Linux client is published for x86_64 (amd64) only; this server is " + runtime.GOARCH + ", so Psiphon exits cannot be installed here. WireGuard (hide.me) exits still work."
+		m["archMsg"] = "Psiphon's Linux client is published for x86_64 (amd64) only; this server is " + runtime.GOARCH + ", so Psiphon exits cannot run here. WireGuard exits still work."
 	}
+	var units []ipsExit
+	for _, c := range psxCountries {
+		units = append(units, ipsExit{Unit: psxUnit + c.CC})
+	}
+	ipsFillStates(units)
+	var l []map[string]any
+	for i, c := range psxCountries {
+		id := ipsModelPsi + "-" + c.CC
+		inst := psxInstalled(c.CC)
+		x := map[string]any{"cc": c.CC, "name": c.Name, "port": c.Port, "id": id, "installed": inst, "on": inst && !ps.Off[id]}
+		if inst {
+			x["state"] = units[i].State
+		}
+		l = append(l, x)
+	}
+	m["countries"] = l
 	return m
 }
 
-func (a *App) handlePsxInstall(w http.ResponseWriter, r *http.Request) {
-	if !psxArchOK() {
-		fail(w, 400, fmt.Errorf("Psiphon's Linux client is x86_64-only; this server is %s", runtime.GOARCH))
+func psxUninstallCLI() {
+	if _, err := os.Stat(psxDir); err != nil {
 		return
 	}
-	var b struct {
-		Exits []psxExit `json:"exits"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&b); err != nil || len(b.Exits) == 0 {
-		fail(w, 400, errors.New("pick at least one country"))
+	fmt.Println("ipsiphon: the panel's Psiphon exits are installed in " + psxDir + " (xo-psiphon-* services).")
+	if !yes("Also remove them?") {
 		return
 	}
-	if ipsBusy() {
-		fail(w, 409, errors.New("another install is running"))
-		return
-	}
-	cur := psxExits()
-	ports := map[int]string{}
-	for _, e := range cur {
-		ports[e.Port] = e.CC
-	}
-	seen := map[string]bool{}
-	for i, e := range b.Exits {
-		e.CC = strings.ToLower(strings.TrimSpace(e.CC))
-		b.Exits[i].CC = e.CC
-		if !psxKnown(e.CC) || seen[e.CC] {
-			fail(w, 400, fmt.Errorf("unknown or repeated country %q", e.CC))
-			return
-		}
-		seen[e.CC] = true
-		if e.Port < 1024 || e.Port > 65535 {
-			fail(w, 400, fmt.Errorf("%s: port must be 1024-65535", e.CC))
-			return
-		}
-		if o, ok := ports[e.Port]; ok && o != e.CC {
-			fail(w, 400, fmt.Errorf("%s: port %d is used by %s", e.CC, e.Port, o))
-			return
-		}
-		ports[e.Port] = e.CC
-		mine := false
-		for _, c := range cur {
-			if c.CC == e.CC {
-				// already installed: never reinstalled or restarted from here
-				fail(w, 400, fmt.Errorf("%s is already installed", strings.ToUpper(e.CC)))
-				return
-			}
-			mine = mine || c.Port == e.Port
-		}
-		if !mine && !portFree(e.Port) {
-			fail(w, 400, fmt.Errorf("%s: port %d is already in use on this server", e.CC, e.Port))
-			return
+	for _, c := range psxCountries {
+		if psxInstalled(c.CC) {
+			psxRemove(c.CC)
 		}
 	}
-	if err := ipsStartJob("psiphon", func() (string, error) {
-		out, err := psxInstall(psxDir, b.Exits)
-		a.ipsSyncPorts()
-		return out, err
-	}); err != nil {
-		fail(w, 409, err)
-		return
-	}
-	writeJSONResp(w, 202, ipsJobView())
+	_, _ = run(20*time.Second, "systemctl", "disable", "--now", "xo-psiphon-watchdog.timer")
+	_ = os.Remove(filepath.Join(psxUnitDir, "xo-psiphon-watchdog.service"))
+	_ = os.Remove(filepath.Join(psxUnitDir, "xo-psiphon-watchdog.timer"))
+	_ = os.RemoveAll(psxDir)
+	_, _ = run(20*time.Second, "systemctl", "daemon-reload")
+	fmt.Println("Psiphon exits removed.")
 }
 
+// handlePsxRemove deletes one country's files (switch it off first).
 func (a *App) handlePsxRemove(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		CC string `json:"cc"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil || !psxCCRe.MatchString(b.CC) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil || psxPortOf(b.CC) == 0 {
 		fail(w, 400, errors.New("bad request"))
 		return
 	}
@@ -284,39 +292,12 @@ func (a *App) handlePsxRemove(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, err)
 		return
 	}
-	if ipsBusy() {
-		fail(w, 409, errors.New("an install is running"))
-		return
-	}
-	if len(ps.Domains[id]) > 0 {
-		delete(ps.Domains, id)
-		if err := a.applyIps(ps); err != nil {
-			fail(w, 500, err)
-			return
-		}
-	}
-	if out, err := psxRemove(psxDir, b.CC); err != nil {
-		fail(w, 500, fmt.Errorf("%v %s", err, out))
+	delete(ps.Domains, id)
+	delete(ps.Off, id)
+	psxRemove(b.CC)
+	if err := a.applyIps(ps); err != nil {
+		fail(w, 500, err)
 		return
 	}
 	a.handleIpsGet(w, r)
-}
-
-func psxUninstallCLI() {
-	if len(psxExits()) == 0 {
-		if _, err := os.Stat(psxDir); err != nil {
-			return
-		}
-	}
-	fmt.Println("ipsiphon: Psiphon exits are installed in " + psxDir + " (psiphon-exit-* services).")
-	fmt.Println("They keep working without the panel and may also serve another panel on this server.")
-	if !yes("Also remove the Psiphon exits?") {
-		return
-	}
-	out, err := psxRunScript(psxDir, 2*time.Minute, "uninstall")
-	if err != nil {
-		fmt.Println("Psiphon exits: " + orDefault(out, err.Error()))
-		return
-	}
-	fmt.Println("Psiphon exits removed.")
 }

@@ -213,6 +213,17 @@ func wgExits() []ipsExit {
 	return out
 }
 
+// wgOwned: the location runs on an account the panel made (xo-<cc>), so
+// the panel may start and stop its unit. Other locations (made by hand or
+// by another panel) are only routed to or not.
+func wgOwned(cc string) bool {
+	loc, _, ok := wgLocOf(cc)
+	if !ok {
+		return false
+	}
+	return strings.HasPrefix(hrReadDB()[loc].Account, "xo-")
+}
+
 // wgInfo: the WireGuard model's part of GET /api/ipsiphon.
 func wgInfo(ps IpsSettings) map[string]any {
 	_, err := os.Stat(filepath.Join(hrDir, "core", "netns.sh"))
@@ -253,6 +264,8 @@ func wgInfo(ps IpsSettings) map[string]any {
 		if installed {
 			x["state"] = units[i].State
 		}
+		x["on"] = !ps.Off[ipsModelWG+"-"+l.CC]
+		x["owned"] = strings.HasPrefix(fmt.Sprint(x["account"]), "xo-")
 		locs = append(locs, x)
 	}
 	m["locations"] = locs
@@ -495,10 +508,16 @@ func (a *App) handleWGAccount(w http.ResponseWriter, r *http.Request) {
 		a.store.mu.Unlock()
 	}
 	unit := fmt.Sprintf("hideroute@%d", loc)
+	if ps := a.store.ipsCopy(); ps.ModelOff[ipsModelWG] || ps.Off[ipsModelWG+"-"+b.CC] {
+		_ = a.ipsRewrite()
+		a.handleIpsGet(w, r)
+		return
+	}
 	if o, err := run(30*time.Second, "systemctl", "enable", "--now", unit); err != nil {
 		fail(w, 500, fmt.Errorf("account saved, but %s did not start: %s", unit, orDefault(o, err.Error())))
 		return
 	}
+	_ = a.ipsRewrite()
 	a.handleIpsGet(w, r)
 }
 
@@ -549,6 +568,10 @@ func (a *App) handleWGRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := ipsModelWG + "-" + b.CC
+	if !wgOwned(b.CC) {
+		fail(w, 409, errors.New("this location runs on an account the panel did not make (it may serve another panel too): it is left as it is; switch it off here to stop using it"))
+		return
+	}
 	ps := a.store.ipsCopy()
 	if err := ipsInUse(ps, id); err != nil {
 		fail(w, 409, err)
@@ -577,6 +600,7 @@ func (a *App) handleWGRemove(w http.ResponseWriter, r *http.Request) {
 	delete(a.store.Ips.WGExpiry, id)
 	_ = a.store.saveLocked()
 	a.store.mu.Unlock()
+	_ = a.ipsRewrite()
 	a.handleIpsGet(w, r)
 }
 

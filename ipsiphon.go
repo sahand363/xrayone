@@ -1,34 +1,37 @@
 package main
 
-// ipsiphon: country exits per inbound, in two models.
+// ipsiphon: country exits, in three models, each with a master switch and a
+// switch per country (Settings → Exits):
 //
-//   - Psiphon (ipsiphon_psiphon.go): a local Psiphon client per country,
-//     systemd unit psiphon-exit-<cc>, SOCKS5 127.0.0.1:<port>, installed by
-//     the embedded ipsiphon-psiphon.sh into /opt/psiphon-exits.
-//   - WireGuard / hide.me (ipsiphon_wg.go): HideRoute locations (a hide.me
-//     WireGuard tunnel + microsocks in a network namespace per location,
-//     unit hideroute@<id>, SOCKS5 127.0.0.1:<port>), HideRoute downloaded
-//     from upstream at a pinned commit and patched by us (kill switch + DNS).
+//   - Psiphon (ipsiphon_psiphon.go): the panel's own Psiphon client per
+//     country, unit xo-psiphon-<cc>, SOCKS5 127.0.0.1:<port>.
+//   - WireGuard · hide.me (ipsiphon_wg.go): HideRoute locations (hide.me
+//     WireGuard + microsocks in a netns, unit hideroute@<id>).
+//   - WireGuard · Proton (ipsiphon_proton.go): Proton VPN Free, one helper
+//     Xray per country (unit xo-proton-<cc>) with a userspace WireGuard
+//     outbound and a SOCKS5 inbound on 127.0.0.1:<port>.
 //
-// Both run outside the panel and keep working without it. An inbound picks
-// its exit (Direct or one country) and sites can be sent to a country for
-// every inbound. Exit ids: "psi-<cc>" and "wg-<cc>"; in the API "ips:<id>".
+// All run outside the panel and keep working without it. An inbound picks
+// its exit (Direct, WARP or one country), sites can be sent to a country for
+// every inbound, and a client can get one extra config per country
+// (ipsiphon_users.go). Exit ids: "psi-<cc>", "wg-<cc>" (hide.me) and
+// "pv-<cc>" (Proton); in the API "ips:<id>".
 //
 // For an inbound routed to an exit:
 //   - UDP port 53 goes to a dns outbound that rewrites every query to TCP
-//     1.1.1.1:53 sent through the same exit (rewrite* + rule action
+//     <resolver>:53 sent through the same exit (rewrite* + rule action
 //     "direct" are needed on Xray 25+, or A/AAAA queries go to the server's
 //     own resolver),
-//   - any other UDP is blocked (neither SOCKS server has UDP, so apps fall
+//   - any other UDP is blocked (the SOCKS servers have no UDP, so apps fall
 //     back to TCP fast),
 //   - the rest goes to the exit's SOCKS outbound.
-// There is no fallback outbound: when an exit is down its inbounds fail
-// closed instead of leaving through the server's own address.
+// There is no fallback outbound: when an exit is down, switched off, or its
+// whole model is off, its inbounds and extra configs fail closed (blocked)
+// instead of leaving through the server's own address.
 //
-// WARP is separate (warp.go, its own card and inbound list). Our rules are
-// kept right after XRay One's tunnel rules, before WARP's (ipsFirst runs on
-// every config write), so an inbound on WARP's list that also has an
-// ipsiphon exit leaves through the ipsiphon exit.
+// WARP keeps its own card. Our rules are kept right after XRay One's tunnel
+// rules, before WARP's, and are rewritten on every config write (ipsHook),
+// so the config always matches the exits that are on.
 
 import (
 	"encoding/json"
@@ -47,14 +50,17 @@ import (
 const (
 	ipsPrefix    = "xo-ips-"      // outbounds xo-ips-<id>, rules xo-ips-<id>-*
 	ipsDNS       = "xo-ips-dns-"  // dns outbound of an exit
-	ipsBlock     = "xo-ips-block" // blackhole for UDP that is not DNS
+	ipsBlock     = "xo-ips-block" // blackhole for UDP that is not DNS, and for exits that are off
 	ipsOldPrefix = "xo-psx-"      // pre-release builds; removed on write
 	ipsExitPref  = "ips:"         // exit id in the API: ips:<id>
 	ipsModelPsi  = "psi"
-	ipsModelWG   = "wg"
+	ipsModelWG   = "wg" // hide.me
+	ipsModelPV   = "pv" // Proton
 )
 
-var ipsIDRe = regexp.MustCompile(`^(psi|wg)-[a-z]{2}$`)
+var ipsModels = []string{ipsModelPsi, ipsModelWG, ipsModelPV}
+
+var ipsIDRe = regexp.MustCompile(`^(psi|wg|pv)-[a-z]{2}$`)
 
 type IpsSettings struct {
 	Routes  map[string]string   `json:"routes,omitempty"`  // inbound tag -> exit id
@@ -62,9 +68,16 @@ type IpsSettings struct {
 	// Ports: the port of every exit in use, kept so the config keeps
 	// pointing at it (and fails closed) even if the exit vanished.
 	Ports map[string]int `json:"ports,omitempty"`
-	// WGExpiry: plan expiry the admin entered per WireGuard exit (hide.me
+	// WGExpiry: plan expiry the admin entered per hide.me exit (hide.me
 	// does not report it to the client), YYYY-MM-DD.
 	WGExpiry map[string]string `json:"wgExpiry,omitempty"`
+	// ModelOff: a model's master switch is off (psi | wg | pv).
+	ModelOff map[string]bool `json:"modelOff,omitempty"`
+	// Off: one exit's switch is off (exit id).
+	Off map[string]bool `json:"off,omitempty"`
+
+	live map[string]int  // exits that are on now: id -> port (set by ipsPlan)
+	cx   map[string]bool // clients with per-country configs (set by ipsPlan)
 }
 
 func (s *Store) ipsCopy() IpsSettings {
@@ -74,7 +87,8 @@ func (s *Store) ipsCopy() IpsSettings {
 }
 
 func (p IpsSettings) clone() IpsSettings {
-	n := IpsSettings{Routes: map[string]string{}, Domains: map[string][]string{}, Ports: map[string]int{}, WGExpiry: map[string]string{}}
+	n := IpsSettings{Routes: map[string]string{}, Domains: map[string][]string{}, Ports: map[string]int{}, WGExpiry: map[string]string{},
+		ModelOff: map[string]bool{}, Off: map[string]bool{}}
 	for k, v := range p.Routes {
 		n.Routes[k] = v
 	}
@@ -87,30 +101,59 @@ func (p IpsSettings) clone() IpsSettings {
 	for k, v := range p.WGExpiry {
 		n.WGExpiry[k] = v
 	}
+	for k, v := range p.ModelOff {
+		if v {
+			n.ModelOff[k] = true
+		}
+	}
+	for k, v := range p.Off {
+		if v {
+			n.Off[k] = true
+		}
+	}
 	return n
 }
 
-// ipsExit: one usable exit, of either model.
+// ipsExit: one exit the panel knows, of any model.
 type ipsExit struct {
-	ID    string `json:"id"`    // psi-ca, wg-gb
-	Model string `json:"model"` // psi | wg
+	ID    string `json:"id"`    // psi-ca, wg-gb, pv-pl
+	Model string `json:"model"` // psi | wg | pv
 	CC    string `json:"cc"`
 	Port  int    `json:"port"`
 	Unit  string `json:"unit"`
 	State string `json:"state,omitempty"` // systemctl is-active
+	On    bool   `json:"on"`              // model and country switched on
 }
 
 func ipsModelOf(id string) string { m, _, _ := strings.Cut(id, "-"); return m }
 func ipsCCOf(id string) string    { _, cc, _ := strings.Cut(id, "-"); return cc }
 
-// ipsAllExits: every exit the panel can route to right now (installed;
-// for WireGuard also patched and with an account), with unit states.
-func ipsAllExits() []ipsExit {
+// ipsAvail: every exit that exists (installed / has an account), no states.
+func ipsAvail() []ipsExit {
 	var l []ipsExit
-	for _, e := range psxExits() {
-		l = append(l, ipsExit{ID: ipsModelPsi + "-" + e.CC, Model: ipsModelPsi, CC: e.CC, Port: e.Port, Unit: psxUnit + e.CC})
-	}
+	l = append(l, psxExits()...)
 	l = append(l, wgExits()...)
+	l = append(l, pvExits()...)
+	return l
+}
+
+// ipsLive: the exits that are on (model and country switch): id -> port.
+func ipsLive(ps IpsSettings) map[string]int {
+	m := map[string]int{}
+	for _, e := range ipsAvail() {
+		if !ps.ModelOff[e.Model] && !ps.Off[e.ID] {
+			m[e.ID] = e.Port
+		}
+	}
+	return m
+}
+
+// ipsAllExits: every exit with its unit state and switch.
+func ipsAllExits(ps IpsSettings) []ipsExit {
+	l := ipsAvail()
+	for i := range l {
+		l[i].On = !ps.ModelOff[l[i].Model] && !ps.Off[l[i].ID]
+	}
 	ipsFillStates(l)
 	return l
 }
@@ -133,7 +176,7 @@ func ipsFillStates(l []ipsExit) {
 }
 
 func ipsPortOf(id string) int {
-	for _, e := range ipsAllExits() {
+	for _, e := range ipsAvail() {
 		if e.ID == id {
 			return e.Port
 		}
@@ -141,10 +184,20 @@ func ipsPortOf(id string) int {
 	return 0
 }
 
-// setIpsParts writes (or with p == nil removes) the exit outbounds and their
-// routing rules. Rules sit right after XRay One's tunnel rules (before WARP
-// and the user's own rules); outbounds go at the end so the default (first)
-// outbound never changes. Every ruleTag is unique.
+// ipsResolver: the DNS server an exit's DNS goes to (inside the exit).
+func ipsResolver(id string) string {
+	if ipsModelOf(id) == ipsModelPV {
+		return "10.2.0.1" // Proton's resolver inside the tunnel
+	}
+	return "1.1.1.1"
+}
+
+// setIpsParts writes (or with p == nil removes) the exit outbounds, the
+// extra client configs and their routing rules. Rules sit right after XRay
+// One's tunnel rules (before WARP and the user's own rules); outbounds go at
+// the end so the default (first) outbound never changes. Every ruleTag is
+// unique. p.live (nil: every port in p.Ports) are the exits that are on; an
+// inbound routed to any other exit is blocked.
 func setIpsParts(root *OMap, p *IpsSettings) {
 	have := map[string]bool{}
 	for _, v := range asArr(root.Get("inbounds")) {
@@ -154,8 +207,16 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 	}
 	ins := map[string][]any{} // exit id -> inbound tags
 	doms := map[string][]any{}
+	var dead []any // inbounds routed to an exit that is off or gone
 	var used []string
+	live := map[string]int{}
+	var cx map[string]bool
 	if p != nil {
+		live = p.live
+		if live == nil {
+			live = p.Ports
+		}
+		cx = p.cx
 		tags := make([]string, 0, len(p.Routes))
 		for t := range p.Routes {
 			tags = append(tags, t)
@@ -163,16 +224,39 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 		sort.Strings(tags)
 		for _, t := range tags {
 			id := p.Routes[t]
-			if ipsIDRe.MatchString(id) && have[t] && !isSystemTag(t) && t != apiTag(root) && p.Ports[id] > 0 {
+			if !ipsIDRe.MatchString(id) || !have[t] || isSystemTag(t) || t == apiTag(root) {
+				continue
+			}
+			if live[id] > 0 {
 				ins[id] = append(ins[id], t)
+			} else {
+				dead = append(dead, t)
 			}
 		}
 		for id, d := range p.Domains {
-			if l := warpDomains(d); len(l) > 0 && ipsIDRe.MatchString(id) && p.Ports[id] > 0 {
+			if l := warpDomains(d); len(l) > 0 && ipsIDRe.MatchString(id) && live[id] > 0 {
 				doms[id] = l
 			}
 		}
-		for id := range p.Ports {
+	}
+	var liveIDs []string
+	for id := range live {
+		if ipsIDRe.MatchString(id) && live[id] > 0 {
+			liveIDs = append(liveIDs, id)
+		}
+	}
+	sort.Strings(liveIDs)
+	if p == nil || p.live == nil {
+		liveIDs = nil // extra configs only from a real plan
+	}
+	users := ipsSetExtras(root, cx, liveIDs)
+	for _, id := range liveIDs {
+		if len(ins[id]) > 0 || len(doms[id]) > 0 || len(users[id]) > 0 {
+			used = append(used, id)
+		}
+	}
+	if p != nil && p.live == nil {
+		for id := range live {
 			if len(ins[id]) > 0 || len(doms[id]) > 0 {
 				used = append(used, id)
 			}
@@ -189,21 +273,22 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 			obs = append(obs, v)
 		}
 	}
-	anyIn := false
+	needBlock := len(dead) > 0
 	for _, id := range used {
 		out := ipsPrefix + id
+		dns := ipsResolver(id)
 		// flat address/port: Xray 26 refuses the old settings.servers form
-		obs = append(obs, om("tag", out, "protocol", "socks", "settings", om("address", "127.0.0.1", "port", p.Ports[id])))
+		obs = append(obs, om("tag", out, "protocol", "socks", "settings", om("address", "127.0.0.1", "port", live[id])))
 		obs = append(obs, om("tag", ipsDNS+id, "protocol", "dns", "settings", om(
-			"network", "tcp", "address", "1.1.1.1", "port", 53,
-			"rewriteNetwork", "tcp", "rewriteAddress", "1.1.1.1", "rewritePort", 53,
+			"network", "tcp", "address", dns, "port", 53,
+			"rewriteNetwork", "tcp", "rewriteAddress", dns, "rewritePort", 53,
 			"rules", []any{om("action", "direct")}),
 			"streamSettings", om("sockopt", om("dialerProxy", out))))
-		if len(ins[id]) > 0 {
-			anyIn = true
+		if len(ins[id]) > 0 || len(users[id]) > 0 {
+			needBlock = true
 		}
 	}
-	if anyIn {
+	if needBlock {
 		obs = append(obs, om("tag", ipsBlock, "protocol", "blackhole", "settings", om()))
 	}
 	if obs == nil {
@@ -213,7 +298,7 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 
 	rt := asMap(root.Get("routing"))
 	if rt == nil {
-		if len(used) == 0 {
+		if len(used) == 0 && len(dead) == 0 {
 			return
 		}
 		rt = NewOMap()
@@ -226,7 +311,17 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 		}
 	}
 	var ours []any
-	// whole inbounds first, so a pinned inbound never takes another exit
+	// extra client configs first: they sit on inbounds that may use
+	// another exit
+	for _, id := range used {
+		if u := users[id]; len(u) > 0 {
+			ours = append(ours,
+				om("type", "field", "ruleTag", ipsPrefix+id+"-udns", "user", u, "network", "udp", "port", "53", "outboundTag", ipsDNS+id),
+				om("type", "field", "ruleTag", ipsPrefix+id+"-uudp", "user", u, "network", "udp", "outboundTag", ipsBlock),
+				om("type", "field", "ruleTag", ipsPrefix+id+"-user", "user", u, "outboundTag", ipsPrefix+id))
+		}
+	}
+	// then whole inbounds, so a pinned inbound never takes another exit
 	for _, id := range used {
 		if in := ins[id]; len(in) > 0 {
 			ours = append(ours,
@@ -234,6 +329,9 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 				om("type", "field", "ruleTag", ipsPrefix+id+"-udp", "inboundTag", in, "network", "udp", "outboundTag", ipsBlock),
 				om("type", "field", "ruleTag", ipsPrefix+id+"-in", "inboundTag", in, "outboundTag", ipsPrefix+id))
 		}
+	}
+	if len(dead) > 0 {
+		ours = append(ours, om("type", "field", "ruleTag", ipsPrefix+"off-in", "inboundTag", dead, "outboundTag", ipsBlock))
 	}
 	for _, id := range used {
 		if d := doms[id]; len(d) > 0 {
@@ -260,9 +358,8 @@ func ipsInsert(rest, ours []any) []any {
 	return rules
 }
 
-// ipsFirst runs on every config write: it moves our rules back right after
-// the tunnel rules when another part (WARP saving its own rules) inserted
-// its rules ahead of them. Nothing else changes.
+// ipsFirst moves our rules back right after the tunnel rules when another
+// part (WARP saving its own rules) inserted its rules ahead of them.
 func ipsFirst(root *OMap) {
 	rt := asMap(root.Get("routing"))
 	if rt == nil {
@@ -282,10 +379,47 @@ func ipsFirst(root *OMap) {
 	rt.Set("rules", ipsInsert(rest, ours))
 }
 
-// ipsExitOf: the exit an inbound uses ("direct" or "ips:<id>").
-func ipsExitOf(tag string, ps IpsSettings) string {
+// ipsHook runs inside every ConfigStore.Mutate, after the change: the App
+// sets it to rewrite our parts from the current state (tests keep ipsFirst).
+var ipsHook = ipsFirst
+
+// ipsOverride: the settings an applyIps is writing (the store is updated
+// only after Xray accepted the config). Read and cleared by the hook; only
+// touched under ConfigStore.mu.
+var ipsOverride *IpsSettings
+
+// ipsPlan fills in what setIpsParts needs from the live system.
+func (a *App) ipsPlan(ps IpsSettings) IpsSettings {
+	ps.live = ipsLive(ps)
+	ps.cx = map[string]bool{}
+	for _, m := range a.store.All() {
+		if m.CountryExits && !m.Disabled {
+			ps.cx[m.Email] = true
+		}
+	}
+	return ps
+}
+
+// ipsWrite is the App's ipsHook.
+func (a *App) ipsWrite(root *OMap) {
+	var ps IpsSettings
+	if ipsOverride != nil {
+		ps = ipsOverride.clone()
+		ipsOverride = nil
+	} else {
+		ps = a.store.ipsCopy()
+	}
+	ps = a.ipsPlan(ps)
+	setIpsParts(root, &ps)
+}
+
+// ipsExitOf: the exit an inbound uses ("direct", "warp" or "ips:<id>").
+func ipsExitOf(tag string, ps IpsSettings, ws WarpSettings) string {
 	if id := ps.Routes[tag]; id != "" {
 		return ipsExitPref + id
+	}
+	if onWarpList(tag, ws) {
+		return "warp"
 	}
 	return "direct"
 }
@@ -303,12 +437,17 @@ func onWarpList(tag string, ws WarpSettings) bool {
 	return false
 }
 
-// exitOptions: what the per-inbound exit menu offers: Direct and ipsiphon
-// exits only (WARP keeps its own inbound list on its own card).
+// exitOptions: what the per-inbound exit menu offers: Direct, WARP (when
+// WARP is on) and every exit that is on.
 func (a *App) exitOptions() []map[string]any {
 	opts := []map[string]any{{"id": "direct"}}
-	for _, e := range ipsAllExits() {
-		opts = append(opts, map[string]any{"id": ipsExitPref + e.ID, "model": e.Model, "cc": e.CC, "port": e.Port, "state": e.State})
+	if ws := a.store.warpCopy(); ws.On && ws.Acct != nil {
+		opts = append(opts, map[string]any{"id": "warp"})
+	}
+	ps := a.store.ipsCopy()
+	for _, e := range ipsAllExits(ps) {
+		o := map[string]any{"id": ipsExitPref + e.ID, "model": e.Model, "cc": e.CC, "port": e.Port, "state": e.State, "on": e.On}
+		opts = append(opts, o)
 	}
 	return opts
 }
@@ -321,6 +460,12 @@ type ipsTrace struct {
 	Country string `json:"country,omitempty"`
 	City    string `json:"city,omitempty"`
 	At      int64  `json:"at"`
+	Ms      int64  `json:"ms,omitempty"` // time to first answer
+	// DNS leak check: the resolver a unique name was resolved by
+	DNSIP  string `json:"dnsIP,omitempty"`
+	DNSGeo string `json:"dnsGeo,omitempty"`
+	Leak   *bool  `json:"leak,omitempty"`
+	DNSErr string `json:"dnsErr,omitempty"`
 }
 
 var ipsCache = struct {
@@ -335,6 +480,7 @@ func ipsProbe(port int, to time.Duration) (ipsTrace, error) {
 	pu, _ := url.Parse(fmt.Sprintf("socks5h://127.0.0.1:%d", port))
 	cl := &http.Client{Timeout: to, Transport: &http.Transport{Proxy: http.ProxyURL(pu), DisableKeepAlives: true}}
 	tr := ipsTrace{At: time.Now().Unix()}
+	t0 := time.Now()
 	if resp, err := cl.Get("https://ipwho.is/"); err == nil {
 		var j struct {
 			IP      string `json:"ip"`
@@ -346,9 +492,11 @@ func ipsProbe(port int, to time.Duration) (ipsTrace, error) {
 		resp.Body.Close()
 		if err == nil && j.IP != "" {
 			tr.IP, tr.CC, tr.Country, tr.City = j.IP, strings.ToUpper(j.CC), j.Country, j.City
+			tr.Ms = time.Since(t0).Milliseconds()
 			return tr, nil
 		}
 	}
+	t0 = time.Now()
 	resp, err := cl.Get("https://www.cloudflare.com/cdn-cgi/trace")
 	if err != nil {
 		return tr, err
@@ -368,6 +516,83 @@ func ipsProbe(port int, to time.Duration) (ipsTrace, error) {
 	if tr.IP == "" {
 		return tr, errors.New("no answer")
 	}
+	tr.Ms = time.Since(t0).Milliseconds()
+	return tr, nil
+}
+
+// ipsResolverSeen: edns.ip-api.com redirects to a random 32-letter name and
+// answers with the resolver that looked that name up. Through an exit
+// (socks5h) the exit side resolves it; port 0 asks from this server.
+func ipsResolverSeen(port int, to time.Duration) (ip, geo string, err error) {
+	tp := &http.Transport{DisableKeepAlives: true}
+	if port > 0 {
+		pu, _ := url.Parse(fmt.Sprintf("socks5h://127.0.0.1:%d", port))
+		tp.Proxy = http.ProxyURL(pu)
+	}
+	cl := &http.Client{Timeout: to, Transport: tp}
+	resp, err := cl.Get("http://edns.ip-api.com/json")
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	var j struct {
+		DNS struct {
+			IP  string `json:"ip"`
+			Geo string `json:"geo"`
+		} `json:"dns"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<10)).Decode(&j); err != nil || j.DNS.IP == "" {
+		return "", "", errors.New("no resolver answer")
+	}
+	return j.DNS.IP, j.DNS.Geo, nil
+}
+
+var ipsOwnDNS struct {
+	sync.Mutex
+	ips map[string]bool
+	at  time.Time
+}
+
+// ipsOwnResolvers: the resolvers this server itself uses (a few lookups,
+// cached 30 minutes), plus its own public address.
+func ipsOwnResolvers() map[string]bool {
+	ipsOwnDNS.Lock()
+	defer ipsOwnDNS.Unlock()
+	if ipsOwnDNS.ips != nil && time.Since(ipsOwnDNS.at) < 30*time.Minute {
+		return ipsOwnDNS.ips
+	}
+	m := map[string]bool{}
+	for i := 0; i < 3; i++ {
+		if ip, _, err := ipsResolverSeen(0, 8*time.Second); err == nil {
+			m[ip] = true
+		}
+	}
+	cl := &http.Client{Timeout: 8 * time.Second}
+	if resp, err := cl.Get("https://api.ipify.org"); err == nil {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 100))
+		resp.Body.Close()
+		if s := strings.TrimSpace(string(b)); s != "" {
+			m[s] = true
+		}
+	}
+	ipsOwnDNS.ips, ipsOwnDNS.at = m, time.Now()
+	return m
+}
+
+// ipsTest: exit IP/city plus the DNS leak check for one exit.
+func ipsTest(port int) (ipsTrace, error) {
+	tr, err := ipsProbe(port, 20*time.Second)
+	if err != nil {
+		return tr, err
+	}
+	own := ipsOwnResolvers()
+	ip, geo, derr := ipsResolverSeen(port, 20*time.Second)
+	if derr != nil {
+		tr.DNSErr = derr.Error()
+		return tr, nil
+	}
+	leak := own[ip]
+	tr.DNSIP, tr.DNSGeo, tr.Leak = ip, geo, &leak
 	return tr, nil
 }
 
@@ -430,37 +655,7 @@ func tailLines(s string, n int) string {
 func (a *App) handleIpsGet(w http.ResponseWriter, r *http.Request) {
 	ps := a.store.ipsCopy()
 	ws := a.store.warpCopy()
-	l := ipsAllExits()
-	if r.URL.Query().Get("probe") == "1" {
-		var mu sync.Mutex
-		var wg sync.WaitGroup
-		errs := map[string]string{}
-		for _, e := range l {
-			if e.State != "active" {
-				continue
-			}
-			wg.Add(1)
-			go func(e ipsExit) {
-				defer wg.Done()
-				tr, err := ipsProbe(e.Port, 15*time.Second)
-				mu.Lock()
-				defer mu.Unlock()
-				if err != nil {
-					errs[e.ID] = err.Error()
-					return
-				}
-				ipsCache.Lock()
-				ipsCache.m[e.ID] = tr
-				ipsCache.Unlock()
-			}(e)
-		}
-		wg.Wait()
-		ipsCache.Lock()
-		for id, m := range errs {
-			ipsCache.m[id] = ipsTrace{At: -1, City: m}
-		}
-		ipsCache.Unlock()
-	}
+	l := ipsAllExits(ps)
 	ipsCache.Lock()
 	cache := map[string]ipsTrace{}
 	for k, v := range ipsCache.m {
@@ -474,7 +669,7 @@ func (a *App) handleIpsGet(w http.ResponseWriter, r *http.Request) {
 	exits := []map[string]any{}
 	for _, e := range l {
 		sort.Strings(use[e.ID])
-		x := map[string]any{"id": e.ID, "model": e.Model, "cc": e.CC, "port": e.Port, "unit": e.Unit, "state": e.State,
+		x := map[string]any{"id": e.ID, "model": e.Model, "cc": e.CC, "port": e.Port, "unit": e.Unit, "state": e.State, "on": e.On,
 			"inbounds": use[e.ID], "domains": strings.Join(ps.Domains[e.ID], "\n")}
 		var both []string
 		for _, t := range use[e.ID] {
@@ -485,7 +680,7 @@ func (a *App) handleIpsGet(w http.ResponseWriter, r *http.Request) {
 		if len(both) > 0 {
 			x["alsoWarp"] = both
 		}
-		if tr, ok := cache[e.ID]; ok && e.State == "active" {
+		if tr, ok := cache[e.ID]; ok {
 			if tr.At == -1 {
 				x["traceErr"] = tr.City
 			} else {
@@ -494,20 +689,189 @@ func (a *App) handleIpsGet(w http.ResponseWriter, r *http.Request) {
 		}
 		exits = append(exits, x)
 	}
-	// exits that are routed but no longer usable (fail closed)
-	var missing []string
-	for id := range ps.Ports {
-		found := false
-		for _, e := range l {
-			found = found || e.ID == id
-		}
-		if !found && (len(use[id]) > 0 || len(ps.Domains[id]) > 0) {
-			missing = append(missing, id)
+	// exits that are routed but not usable now (fail closed)
+	live := ipsLive(ps)
+	var blocked []string
+	for t, id := range ps.Routes {
+		if live[id] == 0 {
+			blocked = append(blocked, t+" → "+id)
 		}
 	}
-	sort.Strings(missing)
-	writeJSONResp(w, 200, map[string]any{"exits": exits, "missing": missing, "job": ipsJobView(),
-		"psiphon": psxInfo(), "wireguard": wgInfo(ps)})
+	sort.Strings(blocked)
+	models := map[string]bool{}
+	for _, m := range ipsModels {
+		models[m] = !ps.ModelOff[m]
+	}
+	tr := map[string]any{}
+	for k, v := range cache {
+		if v.At != -1 {
+			tr[k] = v
+		} else {
+			tr[k] = map[string]any{"err": v.City}
+		}
+	}
+	writeJSONResp(w, 200, map[string]any{"exits": exits, "blocked": blocked, "job": ipsJobView(), "models": models, "traces": tr,
+		"psiphon": psxInfo(ps), "wireguard": wgInfo(ps), "proton": pvInfo(ps)})
+}
+
+// handleIpsModel: a model's master switch. Off stops the model's own
+// services (never shared ones) and takes its outbounds away; inbounds and
+// extra configs on it are blocked until it is on again.
+func (a *App) handleIpsModel(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Model string `json:"model"`
+		On    bool   `json:"on"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil {
+		fail(w, 400, errors.New("bad request"))
+		return
+	}
+	known := false
+	for _, m := range ipsModels {
+		known = known || m == b.Model
+	}
+	if !known {
+		fail(w, 400, errors.New("unknown model"))
+		return
+	}
+	ps := a.store.ipsCopy()
+	if b.On {
+		delete(ps.ModelOff, b.Model)
+	} else {
+		ps.ModelOff[b.Model] = true
+	}
+	// config first when turning off (traffic is blocked before the services
+	// stop), services first when turning on
+	if !b.On {
+		if err := a.applyIps(ps); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	for _, e := range ipsAvail() {
+		if e.Model == b.Model {
+			ipsUnit(e, b.On && !ps.Off[e.ID])
+		}
+	}
+	if b.On {
+		if err := a.applyIps(ps); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	a.handleIpsGet(w, r)
+}
+
+// ipsUnit starts or stops an exit's own service. hide.me locations whose
+// account the panel did not make (shared with another panel) are never
+// started or stopped from here: the switch only decides whether the panel
+// routes to them.
+func ipsUnit(e ipsExit, on bool) {
+	if e.Model == ipsModelWG && !wgOwned(e.CC) {
+		return
+	}
+	if on {
+		_, _ = run(60*time.Second, "systemctl", "enable", "--now", e.Unit)
+	} else {
+		_, _ = run(60*time.Second, "systemctl", "disable", "--now", e.Unit)
+	}
+}
+
+// handleIpsSwitch: one country's switch. A Psiphon country that is not
+// installed yet is installed by switching it on.
+func (a *App) handleIpsSwitch(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ID string `json:"id"`
+		On bool   `json:"on"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b); err != nil || !ipsIDRe.MatchString(b.ID) {
+		fail(w, 400, errors.New("bad request"))
+		return
+	}
+	model, cc := ipsModelOf(b.ID), ipsCCOf(b.ID)
+	ps := a.store.ipsCopy()
+	if b.On && model == ipsModelPsi && !psxInstalled(cc) {
+		if ipsBusy() {
+			fail(w, 409, errors.New("an install is running"))
+			return
+		}
+		if err := psxInstall(cc); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	}
+	var ex *ipsExit
+	for _, e := range ipsAvail() {
+		if e.ID == b.ID {
+			e := e
+			ex = &e
+		}
+	}
+	if ex == nil {
+		fail(w, 404, fmt.Errorf("%s is not set up yet", b.ID))
+		return
+	}
+	if b.On {
+		delete(ps.Off, b.ID)
+		if !ps.ModelOff[model] {
+			ipsUnit(*ex, true)
+		}
+		if err := a.applyIps(ps); err != nil {
+			fail(w, 500, err)
+			return
+		}
+	} else {
+		ps.Off[b.ID] = true
+		if err := a.applyIps(ps); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		ipsUnit(*ex, false)
+	}
+	ipsCache.Lock()
+	delete(ipsCache.m, b.ID)
+	ipsCache.Unlock()
+	a.handleIpsGet(w, r)
+}
+
+// handleIpsTest: exit IP, city and DNS leak check through one exit (or all
+// exits that are on when id is empty).
+func (a *App) handleIpsTest(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ID string `json:"id"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&b)
+	ps := a.store.ipsCopy()
+	var todo []ipsExit
+	for _, e := range ipsAvail() {
+		if (b.ID == "" && !ps.ModelOff[e.Model] && !ps.Off[e.ID]) || e.ID == b.ID {
+			todo = append(todo, e)
+		}
+	}
+	if b.ID != "" && len(todo) == 0 {
+		fail(w, 404, errors.New("unknown exit"))
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, e := range todo {
+		wg.Add(1)
+		go func(e ipsExit) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			tr, err := ipsTest(e.Port)
+			ipsCache.Lock()
+			if err != nil {
+				ipsCache.m[e.ID] = ipsTrace{At: -1, City: err.Error()}
+			} else {
+				ipsCache.m[e.ID] = tr
+			}
+			ipsCache.Unlock()
+		}(e)
+	}
+	wg.Wait()
+	a.handleIpsGet(w, r)
 }
 
 func (a *App) handleIpsDomains(w http.ResponseWriter, r *http.Request) {
@@ -522,7 +886,7 @@ func (a *App) handleIpsDomains(w http.ResponseWriter, r *http.Request) {
 	doms := splitList(b.Domains)
 	port := ipsPortOf(b.ID)
 	if port == 0 && len(doms) > 0 {
-		fail(w, 400, errors.New("this exit is not installed"))
+		fail(w, 400, errors.New("this exit is not set up"))
 		return
 	}
 	if len(doms) > 2000 {
@@ -547,14 +911,24 @@ func (a *App) handleIpsDomains(w http.ResponseWriter, r *http.Request) {
 // when Xray refuses the new one, so the state never runs ahead of it).
 func (a *App) applyIps(ps IpsSettings) error {
 	ipsPrune(&ps)
-	if err := a.cfg.Mutate(func(root *OMap) error { setIpsParts(root, &ps); return nil }); err != nil {
+	if err := a.cfg.Mutate(func(root *OMap) error {
+		p := ps.clone()
+		ipsOverride = &p
+		return nil
+	}); err != nil {
 		return err
 	}
 	a.store.mu.Lock()
-	a.store.Ips = ps
+	a.store.Ips = ps.clone()
 	err := a.store.saveLocked()
 	a.store.mu.Unlock()
 	return err
+}
+
+// ipsRewrite: write the config from the current state (after a client's
+// per-country switch changed, or an exit came or went).
+func (a *App) ipsRewrite() error {
+	return a.cfg.Mutate(func(root *OMap) error { return nil })
 }
 
 // ipsPrune drops ports no route or site list uses.
@@ -570,23 +944,7 @@ func ipsPrune(ps *IpsSettings) {
 	}
 }
 
-// ipsSyncPorts: when a routed exit now listens on another port, rewrite the
-// config to follow it.
-func (a *App) ipsSyncPorts() {
-	ps := a.store.ipsCopy()
-	changed := false
-	for _, e := range ipsAllExits() {
-		if p, ok := ps.Ports[e.ID]; ok && p != e.Port {
-			ps.Ports[e.ID] = e.Port
-			changed = true
-		}
-	}
-	if changed {
-		_ = a.applyIps(ps)
-	}
-}
-
-// ipsInUse: the inbounds or sites that still use an exit.
+// ipsInUse: the inbounds that still use an exit.
 func ipsInUse(ps IpsSettings, id string) error {
 	for t, x := range ps.Routes {
 		if x == id {
@@ -596,8 +954,7 @@ func ipsInUse(ps IpsSettings, id string) error {
 	return nil
 }
 
-// handleExitSet: the per-inbound exit menu (Direct / an ipsiphon exit).
-// WARP's own inbound list is not touched.
+// handleExitSet: the per-inbound exit menu (Direct / WARP / a country).
 func (a *App) handleExitSet(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Tag  string `json:"tag"`
@@ -625,14 +982,22 @@ func (a *App) handleExitSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ps := a.store.ipsCopy()
+	ws := a.store.warpCopy()
 	delete(ps.Routes, b.Tag)
+	wantWarp := false
 	switch {
 	case b.Exit == "" || b.Exit == "direct":
+	case b.Exit == "warp":
+		if !ws.On || ws.Acct == nil {
+			fail(w, 400, errors.New("turn WARP on first (WARP card)"))
+			return
+		}
+		wantWarp = true
 	case strings.HasPrefix(b.Exit, ipsExitPref) && ipsIDRe.MatchString(strings.TrimPrefix(b.Exit, ipsExitPref)):
 		id := strings.TrimPrefix(b.Exit, ipsExitPref)
-		port := ipsPortOf(id)
+		port := ipsLive(ps)[id]
 		if port == 0 {
-			fail(w, 400, fmt.Errorf("%s is not installed", id))
+			fail(w, 400, fmt.Errorf("%s is not on", id))
 			return
 		}
 		ps.Routes[b.Tag] = id
@@ -641,16 +1006,37 @@ func (a *App) handleExitSet(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("unknown exit"))
 		return
 	}
+	// WARP's own list follows the menu
+	var wl []string
+	for _, t := range ws.Inbounds {
+		if t != b.Tag {
+			wl = append(wl, t)
+		}
+	}
+	if wantWarp {
+		wl = append(wl, b.Tag)
+	}
+	if len(wl) != len(ws.Inbounds) || wantWarp != onWarpList(b.Tag, ws) {
+		ws.Inbounds = wl
+		if err := a.cfg.Mutate(func(root *OMap) error { setWarpParts(root, &ws); p := ps.clone(); ipsOverride = &p; return nil }); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		a.store.mu.Lock()
+		a.store.Warp = ws
+		_ = a.store.saveLocked()
+		a.store.mu.Unlock()
+	}
 	if err := a.applyIps(ps); err != nil {
 		fail(w, 500, err)
 		return
 	}
-	ws := a.store.warpCopy()
-	writeJSONResp(w, 200, map[string]any{"exit": ipsExitOf(b.Tag, ps), "alsoWarp": b.Exit != "" && b.Exit != "direct" && onWarpList(b.Tag, ws)})
+	writeJSONResp(w, 200, map[string]any{"exit": ipsExitOf(b.Tag, ps, ws)})
 }
 
 // ipsUninstallCLI: offered by `xray-one uninstall`.
 func ipsUninstallCLI() {
 	psxUninstallCLI()
+	pvUninstallCLI()
 	wgUninstallCLI()
 }

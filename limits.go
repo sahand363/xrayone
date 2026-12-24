@@ -51,6 +51,9 @@ func (a *App) countTraffic(st map[string][2]int64) {
 		if v[0] == 0 && v[1] == 0 {
 			continue
 		}
+		if isExtraEmail(email) { // a per-country config counts for its client
+			email, _ = extraBase(email)
+		}
 		email = a.store.Alias(email)
 		a.store.Update(email, func(m *ClientMeta) {
 			m.Up += v[0]

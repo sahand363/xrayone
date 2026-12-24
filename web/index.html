@@ -193,15 +193,11 @@
       <div class="card" id="ipsCard">
         <h3>ipsiphon · <span data-t="ipsT"></span></h3>
         <p data-hint="ipsH"></p>
-        <div id="ipsList" class="stack"></div>
-        <h4 class="ipssub">Psiphon</h4>
-        <p class="err small hidden" id="ipsPsiArch"></p>
-        <div class="inrow" id="ipsPsiAdd" style="flex-wrap:wrap;gap:.5rem"><select id="ipsCC"></select><input id="ipsPort" inputmode="numeric" dir="ltr" style="max-width:7rem" placeholder="40101"><button class="btn primary" type="button" id="ipsAdd" data-t="ipsAdd"></button></div>
-        <h4 class="ipssub">WireGuard (hide.me)</h4>
-        <p class="small warn-text" data-t="wgSpeed"></p>
-        <p class="small" id="ipsHR"></p>
-        <div id="ipsWG" class="stack"></div>
-        <div class="inrow" style="margin-top:.8rem"><button class="btn ghost" type="button" id="ipsCheck" data-t="warpCheck"></button></div>
+        <div id="ipsPsi" class="ipsmodel"></div>
+        <div id="ipsHM" class="ipsmodel"></div>
+        <div id="ipsPV" class="ipsmodel"></div>
+        <p class="err small hidden" id="ipsBlocked"></p>
+        <div class="inrow" style="margin-top:.8rem"><button class="btn ghost" type="button" id="ipsCheck" data-t="ipsTestAll"></button></div>
         <pre id="ipsJob" class="log hidden"></pre>
       </div>
       <div class="card">

@@ -34,6 +34,8 @@ type ClientMeta struct {
 	StartDays float64 `json:"startDays,omitempty"` // >0: waiting for first use; expiry = first use + this many days
 	Monthly   bool    `json:"monthly,omitempty"`   // traffic resets every month
 	ResetAt   int64   `json:"resetAt,omitempty"`   // next monthly reset (0 = starts at first use)
+	// ipsiphon_users.go: one extra config per country exit that is on
+	CountryExits bool `json:"countryExits,omitempty"`
 }
 
 type PanelConfig struct {
