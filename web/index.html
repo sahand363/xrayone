@@ -7,7 +7,7 @@
 <title>XRay One</title>
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <script src="theme.js?v=0.28.4"></script>
-<link rel="stylesheet" href="style.css?v=0.28.4">
+<link rel="stylesheet" href="style.css?v=0.30.0">
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -190,6 +190,20 @@
           <div class="row-between" style="justify-content:flex-start"><button class="btn primary" data-t="save"></button> <button class="btn ghost" type="button" id="warpCheck" data-t="warpCheck"></button> <button class="btn ghost" type="button" id="warpRenew" data-t="warpRenew"></button></div>
         </form>
       </div>
+      <div class="card" id="ipsCard">
+        <h3>ipsiphon · <span data-t="ipsT"></span></h3>
+        <p data-hint="ipsH"></p>
+        <div id="ipsList" class="stack"></div>
+        <h4 class="ipssub">Psiphon</h4>
+        <p class="err small hidden" id="ipsPsiArch"></p>
+        <div class="inrow" id="ipsPsiAdd" style="flex-wrap:wrap;gap:.5rem"><select id="ipsCC"></select><input id="ipsPort" inputmode="numeric" dir="ltr" style="max-width:7rem" placeholder="40101"><button class="btn primary" type="button" id="ipsAdd" data-t="ipsAdd"></button></div>
+        <h4 class="ipssub">WireGuard (hide.me)</h4>
+        <p class="small warn-text" data-t="wgSpeed"></p>
+        <p class="small" id="ipsHR"></p>
+        <div id="ipsWG" class="stack"></div>
+        <div class="inrow" style="margin-top:.8rem"><button class="btn ghost" type="button" id="ipsCheck" data-t="warpCheck"></button></div>
+        <pre id="ipsJob" class="log hidden"></pre>
+      </div>
       <div class="card">
         <h3><span data-t="bbrT"></span> <span data-qm="bbrH"></span></h3>
         <p class="small" id="bbrSt"></p>
@@ -232,7 +246,7 @@
 <div id="modal" class="modal hidden"><div class="card modal-card" id="modalBody"></div></div>
 <div id="toast" class="toast hidden"></div>
 <script src="langpick.js?v=0.14.0"></script>
-<script src="i18n.js?v=0.29.0"></script>
-<script src="app.js?v=0.29.0"></script>
+<script src="i18n.js?v=0.30.0"></script>
+<script src="app.js?v=0.30.0"></script>
 </body>
 </html>

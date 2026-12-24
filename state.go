@@ -80,6 +80,8 @@ type Store struct {
 	Sni SniSettings `json:"sni,omitempty"`
 	// WARP exit for chosen sites (warp.go)
 	Warp WarpSettings `json:"warp,omitempty"`
+	// ipsiphon country exits per inbound / site (ipsiphon.go)
+	Ips IpsSettings `json:"ipsiphon,omitempty"`
 	// folders (folders.go)
 	InFolders  []Folder          `json:"inFolders,omitempty"`
 	ClFolders  []Folder          `json:"clFolders,omitempty"`

@@ -1,0 +1,84 @@
+--- a/core/netns.sh
++++ b/core/netns.sh
+@@ -29,7 +29,7 @@
+ 
+ ensure_host_nat() {
+     sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+-    sysctl -w net.ipv4.conf.all.route_localnet=1 >/dev/null 2>&1 || true
++    # [hark-patch] no global route_localnet (exposes 127.0.0.1 services); per-veth only, set in setup_local_port_dnat
+     iptables -t nat -D POSTROUTING -s 10.200.0.0/16 -j MASQUERADE 2>/dev/null || true
+     iptables -t nat -D POSTROUTING -s 10.200.0.0/16 ! -d 10.200.0.0/16 -j MASQUERADE 2>/dev/null || true
+     iptables -t nat -I POSTROUTING 1 -s 10.200.0.0/16 ! -d 10.200.0.0/16 -j MASQUERADE
+@@ -88,6 +88,32 @@
+     rm -rf "/etc/netns/${NS_NAME}" "${CTRL_SOCK}"
+ }
+ 
++# [hark-patch dns] hide.me blocks public resolvers (1.1.1.1 etc.) inside its tunnels; only its in-tunnel
++# resolver (= the tunnel gateway 10.x.x.1, changes per reconnect) answers. Redirect every port-53
++# connection from 'nobody' (microsocks) to the current gateway. Polls every 3s so it follows the
++# hide.me client's own internal reconnects. Traffic still leaves only via the tunnel (kill switch).
++dns_redirect_loop() {
++    trap - EXIT INT TERM
++    local cur="" gw p
++    ip netns exec "${NS_NAME}" iptables -t nat -N HARK_DNS 2>/dev/null || true
++    ip netns exec "${NS_NAME}" iptables -t nat -C OUTPUT -m owner --uid-owner nobody -j HARK_DNS 2>/dev/null \
++        || ip netns exec "${NS_NAME}" iptables -t nat -I OUTPUT 1 -m owner --uid-owner nobody -j HARK_DNS
++    while true; do
++        gw=$(ip netns exec "${NS_NAME}" ip -4 route show table all 2>/dev/null | awk '$2=="via" && / dev vpn /{print $3; exit}')
++        if [[ "${gw}" != "${cur}" ]]; then
++            ip netns exec "${NS_NAME}" iptables -t nat -F HARK_DNS 2>/dev/null || true
++            if [[ -n "${gw}" ]]; then
++                for p in udp tcp; do
++                    ip netns exec "${NS_NAME}" iptables -t nat -A HARK_DNS -p "${p}" --dport 53 ! -d "${gw}/32" -j DNAT --to-destination "${gw}:53"
++                done
++            fi
++            echo "[$(date)] [hark-dns] port-53 redirect -> '${gw:-none}'" >> "${LOG_FILE}"
++            cur="${gw}"
++        fi
++        sleep 3
++    done
++}
++
+ start_location_netns() {
+     local loc_line
+     loc_line=$(get_location_by_id "${LOC_ID}")
+@@ -132,6 +158,21 @@
+     ip netns exec "${NS_NAME}" ip link set "${VETH_NS}" up
+     ip netns exec "${NS_NAME}" ip route add default via "${IP_HOST}"
+ 
++    # [hark-patch] kill switch: microsocks runs as 'nobody'; packets from 'nobody' may leave the
++    # netns only via lo or the WireGuard iface. Out the veth only replies to the host (ESTABLISHED).
++    # If the tunnel is down, SOCKS connects + DNS fail instead of exiting via the server IP.
++    local ipt
++    for ipt in iptables ip6tables; do
++        ip netns exec "${NS_NAME}" ${ipt} -F OUTPUT 2>/dev/null || true
++        ip netns exec "${NS_NAME}" ${ipt} -A OUTPUT -m owner --uid-owner nobody -o lo -j ACCEPT
++        ip netns exec "${NS_NAME}" ${ipt} -A OUTPUT -m owner --uid-owner nobody -o "${VETH_NS}" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
++        ip netns exec "${NS_NAME}" ${ipt} -A OUTPUT -m owner --uid-owner nobody -o "${VETH_NS}" -j REJECT
++    done
++    if ! ip netns exec "${NS_NAME}" iptables -C OUTPUT -m owner --uid-owner nobody -o "${VETH_NS}" -j REJECT 2>/dev/null; then
++        echo "[$(date)] ERROR: kill switch rules failed; refusing to start." >> "${LOG_FILE}"
++        exit 1
++    fi
++
+     echo "[$(date)] Starting HideRoute #${LOC_ID} (${code} -> ${host}) via '${acc_name}' on 127.0.0.1:${port}" >> "${LOG_FILE}"
+ 
+     GOGC=50 GOMEMLIMIT=6MiB ip netns exec "${NS_NAME}" "${HIDEROUTE_BIN_DIR}/hide.me" \
+@@ -170,11 +211,16 @@
+         ip netns exec "${NS_NAME}" ip route replace "${IP_HOST}/32" dev "${VETH_NS}" 2>/dev/null || true
+     fi
+ 
+-    ip netns exec "${NS_NAME}" microsocks -i "${IP_NS}" -p "${port}" >> "${LOG_FILE}" 2>&1 &
++    # [hark-patch] run microsocks as nobody so the kill switch above applies to all SOCKS traffic + its DNS
++    ip netns exec "${NS_NAME}" setpriv --reuid=nobody --regid=nogroup --clear-groups microsocks -i "${IP_NS}" -p "${port}" >> "${LOG_FILE}" 2>&1 &
+     echo $! > "${PID_DIR}/microsocks.pid"
+ 
+     setup_local_port_dnat "${port}"
+ 
++    # [hark-patch dns] keep port-53 redirect pointed at the current hide.me in-tunnel resolver
++    dns_redirect_loop &
++    echo $! > "${PID_DIR}/harkdns.pid"
++
+     echo "[$(date)] READY: 127.0.0.1:${port} -> ${code} (${host})" >> "${LOG_FILE}"
+ 
+     wait "${wg_pid}"

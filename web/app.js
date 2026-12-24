@@ -177,7 +177,7 @@ $("#snapFile").onchange = guard(async (e) => {
 async function refreshStatus() { state.status = await api("GET", "api/status"); render(); }
 async function refreshInbounds() {
   try {
-    const r = await api("GET", "api/inbounds"); state.inbounds = r.inbounds; state.host = r.host; state.folders = r.folders || [];
+    const r = await api("GET", "api/inbounds"); state.inbounds = r.inbounds; state.host = r.host; state.folders = r.folders || []; state.exits = r.exits || [];
     const ids = new Set(r.inbounds.map((i) => i.id)); [...state.sel].forEach((x) => ids.has(x) || state.sel.delete(x));
   }
   catch (e) { state.inbounds = []; }
@@ -526,6 +526,30 @@ function clientStatus(cl) {
   return d <= 0 ? `<span dir="auto" class="pill warn">${t("expired")}</span>` : `<span dir="auto" class="pill ${d <= 3 ? "warn" : ""}">${d} ${t("daysLeft")}</span>`;
 }
 
+// ---------- exit per inbound: Direct / an ipsiphon exit (ipsiphon.go) ----------
+const ccFlag = (cc) => (cc || "").toLowerCase().replace(/[a-z]/g, (c) => String.fromCodePoint(0x1F1E6 + c.charCodeAt(0) - 97));
+const ccName = (cc) => { try { return new Intl.DisplayNames([lang, "en"], { type: "region" }).of(cc.toUpperCase()) || cc.toUpperCase(); } catch (e) { return cc.toUpperCase(); } };
+const ipsModel = (id) => (id.startsWith("wg-") ? "WireGuard" : "Psiphon");
+const ipsName = (id) => `${ccFlag(id.slice(-2))} ${ccName(id.slice(-2))} · ${ipsModel(id)}`;
+function exitLabel(o) {
+  if (o.id === "direct") return t("exDirect");
+  return ipsName(o.id.slice(4)) + (o.missing ? " · " + t("exGone") : o.state && o.state !== "active" ? " · " + t("exDown") : "");
+}
+function exitOpts(cur) {
+  const opts = (state.exits || []).slice();
+  if (cur && !opts.some((o) => o.id === cur)) opts.push({ id: cur, missing: true });
+  return opts.map((o) => `<option value="${esc(o.id)}"${o.id === (cur || "direct") ? " selected" : ""}>${esc(exitLabel(o))}</option>`).join("");
+}
+function exitRow(ib, idx) {
+  if (ib.system) return "";
+  if (!ib.tag) return `<div class="relays"><span class="muted">${t("exitT")}:</span><span class="muted small">${t("exNeedTag")}</span></div>`;
+  const cur = ib.exit || "direct", o = (state.exits || []).find((x) => x.id === cur) || { missing: cur !== "direct" };
+  const bad = cur.startsWith("ips:") && (o.missing || o.state !== "active");
+  const warp = ib.warp ? (cur === "direct" ? `<span class="pill gray">${t("exWarp")}</span>` : `<span class="pill warn">${t("exWarpOver")}</span>`) : "";
+  return `<div class="relays exitrow"><span class="muted">${t("exitT")} ${qm("exitQ")}:</span><select class="exitsel" data-exit="${idx}">${exitOpts(cur)}</select>${bad ? `<span class="pill bad" title="${esc(t("exKill"))}">${t("exBlocked")}</span>` : ""}${warp}</div>`;
+}
+async function setExit(tag, exit) { await api("POST", "api/exit", { tag, exit }); }
+
 function renderInbounds() {
   const list = $("#inboundList");
   if (!state.status.core.installed) { list.innerHTML = `<div class="card empty">${esc(t("hintMissing"))}</div>`; return; }
@@ -545,6 +569,7 @@ function renderInbounds() {
           ${ib.system ? "" : `<button class="btn small danger" data-act="delInbound" data-i="${idx}">${t("del")}</button>`}
         </div>
       </div>
+      ${exitRow(ib, idx)}
       ${(ib.relays || []).some((r) => !r.tunnel) ? `<div class="relays"><span class="muted">${t("relay")}:</span>${ib.relays.map((r, ri) => r.tunnel ? "" :
         `<span class="chip">${esc((r.name ? r.name + " · " : "") + r.address + (r.port ? ":" + r.port : ""))}<button title="${t("del")}" data-act="delRelay" data-i="${idx}" data-r="${ri}">×</button></span>`).join("")}</div>` : ""}
       ${ib.tunnels && ib.tunnels.length ? `<div class="relays"><span class="muted">${t("tunnels")}:</span>${ib.tunnels.map((x) => {
@@ -622,6 +647,11 @@ $("#moveSelBtn").onclick = guard(async () => {
   };
 });
 
+$("#inboundList").addEventListener("change", guard(async (e) => {
+  const s = e.target.closest("select[data-exit]"); if (!s) return;
+  const ib = state.inbounds[+s.dataset.exit]; s.disabled = true;
+  try { await setExit(ib.tag, s.value); toast(t("saved")); } finally { s.disabled = false; refreshInbounds(); }
+}));
 $("#inboundList").addEventListener("change", (e) => {
   const id = e.target.dataset.sel; if (id === undefined) return;
   e.target.checked ? state.sel.add(id) : state.sel.delete(id); renderSubBar();
@@ -668,6 +698,7 @@ async function openInboundForm(ed) {
     <label>${t("port")}<input name="port" inputmode="numeric" dir="ltr" value="${fp.port || ""}" required></label>
     <label>${t("tag")}<input name="tag"></label>
     <label>${t("folder")}<select name="folder">${folderOpts(state.folders, ed ? ((state.inbounds.find((x) => x.id === ed.id) || {}).folder || "") : "")}</select></label>
+    <label><span>${t("exitT")} ${qm("exitQ")}</span><select name="exit">${exitOpts(ed ? ((state.inbounds.find((x) => x.id === ed.id) || {}).exit || "direct") : "direct")}</select></label>
    </div>
    <div class="form ibpane hidden" data-pane="stream">
     <label data-show="netsel">${t("network")}<select name="network"><option>tcp</option><option>ws</option><option>grpc</option><option>xhttp</option><option>httpupgrade</option><option>kcp</option></select></label>
@@ -822,11 +853,17 @@ async function openInboundForm(ed) {
     Object.keys(d).filter((k) => k.startsWith("r_") || k.startsWith("pv_")).forEach((k) => delete d[k]);
     try {
       if (ed && d.network === ed.form.network) d.headerType = ed.form.headerType;
+      const exit = d.exit || "direct"; delete d.exit;
       if (ed) {
         const folder = d.folder || ""; delete d.folder;
         await api("POST", "api/inbounds/edit", { ...d, id: ed.id });
-        if (folder !== ((state.inbounds.find((x) => x.id === ed.id) || {}).folder || "")) await api("POST", "api/folders/move", { kind: "in", folder, ids: [ed.id] });
-      } else await api("POST", "api/inbounds", { ...d, nonce });
+        const was = state.inbounds.find((x) => x.id === ed.id) || {};
+        if (folder !== (was.folder || "")) await api("POST", "api/folders/move", { kind: "in", folder, ids: [ed.id] });
+        if (exit !== (was.exit || "direct") && !ed.id.startsWith("#")) await setExit(ed.id, exit);
+      } else {
+        const res = await api("POST", "api/inbounds", { ...d, nonce });
+        if (exit !== "direct" && res && res.id && !res.id.startsWith("#")) await setExit(res.id, exit);
+      }
       closeModal(); toast(ed ? t("saved") : t("done")); refreshInbounds();
     } catch (e) { $("#ibErr").textContent = e.message; } finally { btn.disabled = false; }
   };
@@ -1277,6 +1314,7 @@ async function loadSettings() {
   $("#liveOpt").checked = s.liveDetail !== "false";
   loadXray().catch(() => {});
   loadWarp().catch(() => {});
+  loadIps().catch(() => {});
   loadBBR().catch(() => {});
   const list = await api("GET", "api/backups");
   $("#backupList").innerHTML = list.length ? list.map((n) => `<div class="item"><span title="${esc(n)}">${bkTime(n)}</span><button class="btn small" data-restore="${esc(n)}">${t("restore")}</button></div>`).join("") : `<p class="muted">—</p>`;
@@ -1332,6 +1370,102 @@ async function saveWarp(renew) {
 $("#warpForm").addEventListener("submit", guard(async (e) => { e.preventDefault(); await saveWarp(false); }));
 $("#warpCheck").onclick = guard(async () => { const b = $("#warpCheck"); b.disabled = true; try { await loadWarp(true); } finally { b.disabled = false; } });
 $("#warpRenew").onclick = guard(async () => { if (confirm(t("warpRenewQ"))) await saveWarp(true); });
+
+// ---------- ipsiphon: Psiphon + WireGuard (hide.me) country exits (ipsiphon.go) ----------
+let ipsData = null;
+function showIps(p) {
+  ipsData = p;
+  const psi = p.psiphon || {}, wg = p.wireguard || {};
+  const have = new Set((p.exits || []).map((e) => e.id));
+  $("#ipsList").innerHTML = (p.exits || []).map((e) => {
+    const up = e.state === "active", tr = e.trace;
+    const where = tr ? `${esc(tr.ip)} · ${esc([tr.city, tr.country || tr.cc].filter(Boolean).join(", "))}${tr.cc && tr.cc.toLowerCase() !== e.cc && !(e.cc === "gb" && tr.cc === "UK") ? ` <span class="pill warn">${t("ipsOther").replace("{cc}", esc(tr.cc))}</span>` : ""}` : e.traceErr ? `<span class="err">${esc(e.traceErr)}</span>` : "—";
+    const ins = e.inbounds || [];
+    const doms = (e.domains || "").split(/\s+/).filter(Boolean).length;
+    const both = (e.alsoWarp || []).length ? `<div class="small warn-text">${esc(t("ipsWarpBoth").replace("{tags}", e.alsoWarp.join(", ")))}</div>` : "";
+    return `<div class="item ipsrow"><div><b>${esc(ipsName(e.id))}</b> <span class="pill gray" dir="ltr">127.0.0.1:${e.port}</span> <span class="pill ${up ? "ok" : "bad"}">${up ? t("ipsUp") : esc(e.state || "?")}</span>
+      <div class="muted small" dir="ltr">${where}</div>
+      <div class="muted small">${t("inbounds")}: ${ins.length ? ins.map(esc).join(", ") : "—"}${doms ? " · " + t("ipsSitesN").replace("{n}", doms) : ""}</div>${both}</div>
+      <span class="actions"><button class="btn small" type="button" data-ipsdom="${e.id}">${t("ipsSites")}</button>${e.model === "psi" ? `<button class="btn small danger" type="button" data-psidel="${e.cc}">${t("del")}</button>` : ""}</span></div>`;
+  }).join("") || `<p class="muted">${t("ipsNone")}</p>`;
+  if ((p.missing || []).length) $("#ipsList").innerHTML += `<p class="err small">${esc(t("ipsMissing").replace("{cc}", p.missing.map(ipsName).join(", ")))}</p>`;
+  // Psiphon
+  $("#ipsPsiArch").classList.toggle("hidden", !!psi.archOK);
+  $("#ipsPsiArch").textContent = psi.archMsg || "";
+  $("#ipsPsiAdd").classList.toggle("hidden", !psi.archOK);
+  const sel = $("#ipsCC"), keep = sel.value;
+  sel.innerHTML = (psi.countries || []).filter((c) => !have.has("psi-" + c.cc)).map((c) => `<option value="${c.cc}" data-port="${c.port}">${ccFlag(c.cc)} ${esc(ccName(c.cc))} · Psiphon</option>`).join("");
+  if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  if (!$("#ipsPort").dataset.touched) $("#ipsPort").value = sel.selectedOptions[0]?.dataset.port || "";
+  // WireGuard (hide.me via HideRoute)
+  const j = p.job || {};
+  $("#ipsHR").innerHTML = !wg.installed ? `${esc(t("wgNotInst").replace("{c}", wg.commit || ""))} <button class="btn small primary" type="button" id="wgInstall"${j.running ? " disabled" : ""}>${t("wgInstall")}</button>`
+    : wg.patched ? `<span class="pill ok">✓</span> ${esc(t("wgOK").replace("{d}", wg.dir || ""))}` : `<span class="err">${esc(wg.patchErr || "")}</span>`;
+  $("#ipsWG").innerHTML = wg.installed ? (wg.locations || []).map((l) => {
+    const up = l.state === "active", acc = l.account;
+    const exp = acc ? (l.expiry ? t("wgExp").replace("{d}", esc(l.expiry)) : t("wgExpUnk")) : "";
+    return `<div class="item ipsrow"><div><b>${esc(ipsName(l.id))}</b> <span class="pill gray" dir="ltr">127.0.0.1:${l.port}</span> <span class="pill gray" dir="ltr">hideroute@${l.loc}</span>
+      ${acc ? `<span class="pill ${up ? "ok" : "bad"}">${up ? t("ipsUp") : esc(l.state || "?")}</span>` : `<span class="pill gray">${t("wgNoAcc")}</span>`}
+      ${acc ? `<div class="muted small" dir="ltr">${esc(l.username || acc)}${l.tier ? " · " + esc(l.tier) : ""}${l.created ? " · " + esc(l.created) : ""}</div><div class="small ${l.expiry ? "" : "muted"}">${exp}</div>` : ""}</div>
+      <span class="actions">${acc ? `<button class="btn small" type="button" data-wgexp="${l.cc}">${t("wgSetExp")}</button><button class="btn small danger" type="button" data-wgdel="${l.cc}">${t("del")}</button>`
+        : wg.patched ? `<button class="btn small primary" type="button" data-wgacc="${l.cc}">${t("wgAccount")}</button>` : ""}</span></div>`;
+  }).join("") : "";
+  $("#ipsAdd").disabled = !!j.running;
+  $("#ipsJob").textContent = j.running ? t("ipsInstalling") : j.log || "";
+  $("#ipsJob").classList.toggle("hidden", !j.running && !j.log);
+  clearTimeout(showIps.timer);
+  if (j.running) showIps.timer = setTimeout(() => state.view === "settings" && loadIps().then(() => { if (!ipsData.job.running) { refreshInbounds(); loadIps(true).catch(() => {}); } }).catch(() => {}), 4000);
+}
+async function loadIps(probe) { showIps(await api("GET", "api/ipsiphon" + (probe ? "?probe=1" : ""))); }
+$("#ipsCC").onchange = () => { $("#ipsPort").value = $("#ipsCC").selectedOptions[0]?.dataset.port || ""; delete $("#ipsPort").dataset.touched; };
+$("#ipsPort").oninput = () => { $("#ipsPort").dataset.touched = "1"; };
+$("#ipsAdd").onclick = guard(async () => {
+  const cc = $("#ipsCC").value, port = +$("#ipsPort").value; if (!cc || !port) return;
+  showIps({ ...ipsData, job: await api("POST", "api/ipsiphon/psiphon/install", { exits: [{ cc, port }] }) }); delete $("#ipsPort").dataset.touched;
+});
+$("#ipsCheck").onclick = guard(async () => { const b = $("#ipsCheck"); b.disabled = true; try { await loadIps(true); } finally { b.disabled = false; } });
+$("#ipsHR").addEventListener("click", guard(async (e) => {
+  if (!e.target.closest("#wgInstall")) return;
+  showIps({ ...ipsData, job: await api("POST", "api/ipsiphon/wg/install", {}) });
+}));
+function wgAccountForm(cc) {
+  openModal(`<h3>${esc(ipsName("wg-" + cc))} · ${t("wgAccount")}</h3><p class="small warn-text">${esc(t("wgSpeed"))}</p>
+  <form class="form" id="wgAccForm" autocomplete="off"><label>${t("wgUser")}<input name="username" dir="ltr" autocomplete="off" required></label>
+  <label>${t("wgPass")}<input name="password" type="password" dir="ltr" autocomplete="new-password" required></label>
+  <label>${t("wgExpiry")}<input name="expiry" dir="ltr" placeholder="2027-01-21"></label></form>
+  <p class="muted small">${esc(t("wgPassH"))}</p><p id="wgAccErr" class="err"></p>
+  <div class="actions"><button class="btn primary" id="wgAccGo">${t("save")}</button><button class="btn" data-close>${t("cancel")}</button></div>`);
+  $("#wgAccGo").onclick = async () => {
+    const f = $("#wgAccForm"), b = $("#wgAccGo"); b.disabled = true; $("#wgAccErr").textContent = t("wgLoggingIn");
+    try {
+      const body = { cc, username: f.username.value.trim(), password: f.password.value, expiry: f.expiry.value.trim() };
+      f.password.value = "";
+      showIps(await api("POST", "api/ipsiphon/wg/account", body)); body.password = ""; closeModal(); toast(t("done")); refreshInbounds();
+    } catch (err) { $("#wgAccErr").textContent = err.message; } finally { b.disabled = false; }
+  };
+}
+$("#ipsWG").addEventListener("click", guard(async (e) => {
+  const a = e.target.closest("[data-wgacc]"); if (a) return wgAccountForm(a.dataset.wgacc);
+  const d = e.target.closest("[data-wgdel]");
+  if (d) { if (!confirm(t("wgDelQ").replace("{cc}", ipsName("wg-" + d.dataset.wgdel)))) return; showIps(await api("POST", "api/ipsiphon/wg/remove", { cc: d.dataset.wgdel })); refreshInbounds(); toast(t("done")); return; }
+  const x = e.target.closest("[data-wgexp]"); if (!x) return;
+  const cur = ((ipsData.wireguard || {}).locations || []).find((l) => l.cc === x.dataset.wgexp) || {};
+  const v = prompt(t("wgExpiry"), cur.expiry || ""); if (v === null) return;
+  showIps(await api("POST", "api/ipsiphon/wg/expiry", { cc: x.dataset.wgexp, expiry: v.trim() })); toast(t("saved"));
+}));
+$("#ipsList").addEventListener("click", guard(async (e) => {
+  const d = e.target.closest("[data-psidel]");
+  if (d) { if (!confirm(t("ipsDelQ").replace("{cc}", ipsName("psi-" + d.dataset.psidel)))) return; showIps(await api("POST", "api/ipsiphon/psiphon/remove", { cc: d.dataset.psidel })); refreshInbounds(); toast(t("done")); return; }
+  const s = e.target.closest("[data-ipsdom]"); if (!s) return;
+  const id = s.dataset.ipsdom, ex = (ipsData.exits || []).find((x) => x.id === id) || {};
+  openModal(`<h3>${esc(ipsName(id))} · ${t("ipsSites")}</h3><p class="muted small">${esc(t("ipsSitesH"))}</p>
+  <form class="form" id="ipsDomForm"><label>${t("warpDoms")}<textarea name="domains" rows="7" dir="ltr" placeholder="openai.com&#10;geosite:netflix">${esc(ex.domains || "")}</textarea></label></form>
+  <p id="ipsDomErr" class="err"></p><div class="actions"><button class="btn primary" id="ipsDomGo">${t("save")}</button><button class="btn" data-close>${t("cancel")}</button></div>`);
+  $("#ipsDomGo").onclick = async () => {
+    try { showIps(await api("POST", "api/ipsiphon/domains", { id, domains: $("#ipsDomForm").domains.value })); closeModal(); toast(t("saved")); }
+    catch (err) { $("#ipsDomErr").textContent = err.message; }
+  };
+}));
 $("#liveOpt").addEventListener("change", guard(async (e) => {
   await api("POST", "api/settings/live", { on: e.target.checked }); toast(t("saved")); await refreshStatus();
 }));

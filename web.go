@@ -232,6 +232,15 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/sni", a.api(a.handleSniGet))
 	mux.HandleFunc("GET /api/warp", a.api(a.handleWarpGet))
 	mux.HandleFunc("POST /api/warp", a.api(a.handleWarpSet))
+	mux.HandleFunc("GET /api/ipsiphon", a.api(a.handleIpsGet))
+	mux.HandleFunc("POST /api/ipsiphon/domains", a.api(a.handleIpsDomains))
+	mux.HandleFunc("POST /api/ipsiphon/psiphon/install", a.api(a.handlePsxInstall))
+	mux.HandleFunc("POST /api/ipsiphon/psiphon/remove", a.api(a.handlePsxRemove))
+	mux.HandleFunc("POST /api/ipsiphon/wg/install", a.api(a.handleWGInstall))
+	mux.HandleFunc("POST /api/ipsiphon/wg/account", a.api(a.handleWGAccount))
+	mux.HandleFunc("POST /api/ipsiphon/wg/expiry", a.api(a.handleWGExpiry))
+	mux.HandleFunc("POST /api/ipsiphon/wg/remove", a.api(a.handleWGRemove))
+	mux.HandleFunc("POST /api/exit", a.api(a.handleExitSet))
 	mux.HandleFunc("POST /api/sni/revoke", a.api(a.handleSniRevoke))
 	mux.HandleFunc("POST /api/sni/domains", a.api(a.handleSniAdd))
 	mux.HandleFunc("POST /api/tunnels/{id}/revports", a.api(a.handleRevPorts))
@@ -378,10 +387,15 @@ func (a *App) handleInbounds(w http.ResponseWriter, r *http.Request) {
 		out = append(out, iv)
 	}
 	inF, _, of := a.store.FolderView()
+	ws, ps := a.store.warpCopy(), a.store.ipsCopy()
 	for i := range out {
 		out[i].Folder = of[out[i].ID]
+		if !out[i].System && out[i].Tag != "" {
+			out[i].Exit = ipsExitOf(out[i].Tag, ps)
+			out[i].Warp = onWarpList(out[i].Tag, ws)
+		}
 	}
-	writeJSONResp(w, 200, map[string]any{"inbounds": out, "core": core, "host": host, "folders": inF})
+	writeJSONResp(w, 200, map[string]any{"inbounds": out, "core": core, "host": host, "folders": inF, "exits": a.exitOptions()})
 }
 
 // recent add-inbound nonces, so a request the browser resends after a

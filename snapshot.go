@@ -72,6 +72,7 @@ func stripTunnelParts(root *OMap) {
 	setTunnelRules(root, nil)
 	setSniOutbound(root, false)
 	setWarpParts(root, nil)
+	setIpsParts(root, nil)
 	dropBridges(root)
 	dropDedOutbounds(root)
 }
@@ -233,8 +234,10 @@ func (a *App) restoreSnapshot(snap *panelSnapshot, via string) (string, error) {
 	s.Cfg.SubExtra, s.Cfg.LiveOff = snap.SubExtra, snap.LiveOff
 	_ = s.SaveCfg()
 	ws := a.store.warpCopy()
+	ps := a.store.ipsCopy()
 	if err := a.cfg.Mutate(func(r *OMap) error {
 		setWarpParts(r, &ws)
+		setIpsParts(r, &ps)
 		if len(servers) == 0 {
 			return nil
 		}
