@@ -52,7 +52,7 @@ var (
 )
 
 func DetectCore() Core {
-	c := Core{Service: "xray"}
+	c := Core{Service: orDefault(os.Getenv("XRAY_ONE_XRAY_SERVICE"), "xray")}
 	if p, err := exec.LookPath("xray"); err == nil {
 		c.Bin = p
 	} else {
@@ -234,6 +234,7 @@ func (s *ConfigStore) Mutate(fn func(root *OMap) error) error {
 	if err := fn(root); err != nil {
 		return err
 	}
+	ipsHook(root) // ipsiphon parts follow the current state (ipsiphon.go)
 	out := EncodeIndent(root)
 	if bytes.Equal(out, orig) {
 		return nil
@@ -441,6 +442,8 @@ type ClientView struct {
 
 type InboundView struct {
 	Folder   string       `json:"folder,omitempty"` // panel folder (folders.go)
+	Exit     string       `json:"exit,omitempty"`   // direct or ips:<id> (ipsiphon.go)
+	Warp     bool         `json:"warp,omitempty"`   // on WARP's own inbound list (warp.go)
 	ID       string       `json:"id"`
 	Tag      string       `json:"tag"`
 	Protocol string       `json:"protocol"`

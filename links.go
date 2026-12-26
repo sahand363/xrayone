@@ -217,6 +217,9 @@ func clientLinkAt(ib *OMap, c *OMap, host string, r Relay) string {
 	proto := asStr(ib.Get("protocol"))
 	email := asStr(c.Get("email"))
 	label := strings.Trim(email+"-"+asStr(ib.Get("tag")), "-")
+	if l := asStr(c.Get("_label")); l != "" {
+		label = l // a per-country config (ipsiphon_users.go)
+	}
 	port := linkPort(ib)
 	addr := host
 	if r.Address != "" {

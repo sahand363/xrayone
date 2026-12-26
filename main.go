@@ -40,6 +40,12 @@ func main() {
 			return
 		}
 		runMenu(dir)
+	case "ipsiphon-stage": // dry run of the HideRoute download + patch (ipsiphon_wg.go)
+		if len(os.Args) < 3 {
+			fmt.Println("usage: xray-one ipsiphon-stage <empty dir>")
+			os.Exit(2)
+		}
+		hrStageCLI(os.Args[2])
 	case "detect":
 		c := DetectCore()
 		fmt.Printf("installed=%v version=%s service=%s config=%s api=%s\n", c.Installed, c.Version, c.Active, c.ConfigPath, c.APIAddr)
@@ -108,6 +114,7 @@ func serve(dir string) {
 	go app.revLoop()
 	go app.carrierLoop()
 	go app.udpGuardLoop()
+	go app.warpWatchLoop()
 	go app.sniLoop()
 	go xrayCheckLoop()
 	app.graceLater()

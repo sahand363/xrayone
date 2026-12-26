@@ -43,8 +43,10 @@ func NewApp(dir string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &App{store: st, traffic: openTrafficLog(dir), usage: openUsageLog(dir), cfg: &ConfigStore{backupDir: filepath.Join(dir, "backups")}, job: &Job{},
-		sess: map[string]time.Time{}, fails: map[string][]time.Time{}}, nil
+	a := &App{store: st, traffic: openTrafficLog(dir), usage: openUsageLog(dir), cfg: &ConfigStore{backupDir: filepath.Join(dir, "backups")}, job: &Job{},
+		sess: map[string]time.Time{}, fails: map[string][]time.Time{}}
+	ipsHook = a.ipsWrite // ipsiphon parts follow the state on every config write
+	return a, nil
 }
 
 // ---------- helpers ----------
@@ -232,6 +234,21 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/sni", a.api(a.handleSniGet))
 	mux.HandleFunc("GET /api/warp", a.api(a.handleWarpGet))
 	mux.HandleFunc("POST /api/warp", a.api(a.handleWarpSet))
+	mux.HandleFunc("GET /api/ipsiphon", a.api(a.handleIpsGet))
+	mux.HandleFunc("POST /api/ipsiphon/domains", a.api(a.handleIpsDomains))
+	mux.HandleFunc("POST /api/ipsiphon/model", a.api(a.handleIpsModel))
+	mux.HandleFunc("POST /api/ipsiphon/calls", a.api(a.handleIpsCalls))
+	mux.HandleFunc("POST /api/ipsiphon/switch", a.api(a.handleIpsSwitch))
+	mux.HandleFunc("POST /api/ipsiphon/test", a.api(a.handleIpsTest))
+	mux.HandleFunc("POST /api/ipsiphon/psiphon/remove", a.api(a.handlePsxRemove))
+	mux.HandleFunc("POST /api/ipsiphon/proton/login", a.api(a.handlePVLogin))
+	mux.HandleFunc("POST /api/ipsiphon/proton/save", a.api(a.handlePVSave))
+	mux.HandleFunc("POST /api/ipsiphon/proton/remove", a.api(a.handlePVRemove))
+	mux.HandleFunc("POST /api/ipsiphon/wg/install", a.api(a.handleWGInstall))
+	mux.HandleFunc("POST /api/ipsiphon/wg/account", a.api(a.handleWGAccount))
+	mux.HandleFunc("POST /api/ipsiphon/wg/expiry", a.api(a.handleWGExpiry))
+	mux.HandleFunc("POST /api/ipsiphon/wg/remove", a.api(a.handleWGRemove))
+	mux.HandleFunc("POST /api/exit", a.api(a.handleExitSet))
 	mux.HandleFunc("POST /api/sni/revoke", a.api(a.handleSniRevoke))
 	mux.HandleFunc("POST /api/sni/domains", a.api(a.handleSniAdd))
 	mux.HandleFunc("POST /api/tunnels/{id}/revports", a.api(a.handleRevPorts))
@@ -350,6 +367,9 @@ func (a *App) handleInbounds(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			email := asStr(c.Get("email"))
+			if isExtraEmail(email) {
+				continue // per-country configs show on the client (ipsiphon_users.go)
+			}
 			var meta *ClientMeta
 			if email != "" {
 				meta = a.store.Meta(email)
@@ -378,10 +398,15 @@ func (a *App) handleInbounds(w http.ResponseWriter, r *http.Request) {
 		out = append(out, iv)
 	}
 	inF, _, of := a.store.FolderView()
+	ws, ps := a.store.warpCopy(), a.store.ipsCopy()
 	for i := range out {
 		out[i].Folder = of[out[i].ID]
+		if !out[i].System && out[i].Tag != "" {
+			out[i].Exit = ipsExitOf(out[i].Tag, ps, ws)
+			out[i].Warp = onWarpList(out[i].Tag, ws)
+		}
 	}
-	writeJSONResp(w, 200, map[string]any{"inbounds": out, "core": core, "host": host, "folders": inF})
+	writeJSONResp(w, 200, map[string]any{"inbounds": out, "core": core, "host": host, "folders": inF, "exits": a.exitOptions()})
 }
 
 // recent add-inbound nonces, so a request the browser resends after a
@@ -547,6 +572,8 @@ type clientReq struct {
 	SetLimit   bool    `json:"setLimit"`
 	FirstUse   bool    `json:"fromFirstUse"` // validity counts from the first connection
 	Monthly    *bool   `json:"monthly"`      // nil = unchanged
+	// CountryExits: one extra config per enabled country exit (nil = unchanged)
+	CountryExits *bool `json:"countryExits"`
 }
 
 func applyLimits(m *ClientMeta, req clientReq, isNew bool) {
@@ -560,6 +587,9 @@ func applyLimits(m *ClientMeta, req clientReq, isNew bool) {
 	}
 	if req.Monthly != nil {
 		setMonthly(m, *req.Monthly, time.Now())
+	}
+	if req.CountryExits != nil {
+		m.CountryExits = *req.CountryExits
 	}
 	if isNew || req.SetLimit {
 		m.LimitBytes = int64(req.LimitGB * 1024 * 1024 * 1024)
@@ -1048,7 +1078,20 @@ func (a *App) userLinksV(root *OMap, email, host string, v6 bool) []string {
 		ib := asMap(v)
 		for _, cv := range clientsOf(ib) {
 			c := asMap(cv)
-			if asStr(c.Get("email")) == email {
+			ce := asStr(c.Get("email"))
+			if b, id := extraBase(ce); isExtraEmail(ce) && b == email && !v6 {
+				// a per-country config (ipsiphon_users.go)
+				lc := NewOMap()
+				for _, k := range c.keys {
+					lc.Set(k, c.Get(k))
+				}
+				lc.Set("_label", ipsExtraLabel(email, id))
+				relays := a.relaysForV(inboundID(ib, i), false)
+				l, rl := ClientLinks(ib, lc, host, relays)
+				links = append(links, subLinks(l, rl, relays)...)
+				continue
+			}
+			if ce == email {
 				relays := a.relaysForV(inboundID(ib, i), v6)
 				if v6 {
 					if len(relays) > 0 {

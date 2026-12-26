@@ -575,6 +575,7 @@ func uninstall(dir string) {
 	mainCarriersRemove(dir) // the panel is stopped, so it cannot bring them back
 	os.Remove("/etc/systemd/system/xray-one.service")
 	svc("daemon-reload")
+	ipsUninstallCLI()
 	if yes("Also delete panel data (" + dir + ": login, client limits, backups, certificates)?") {
 		os.RemoveAll(dir)
 	}

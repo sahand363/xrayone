@@ -177,7 +177,7 @@ $("#snapFile").onchange = guard(async (e) => {
 async function refreshStatus() { state.status = await api("GET", "api/status"); render(); }
 async function refreshInbounds() {
   try {
-    const r = await api("GET", "api/inbounds"); state.inbounds = r.inbounds; state.host = r.host; state.folders = r.folders || [];
+    const r = await api("GET", "api/inbounds"); state.inbounds = r.inbounds; state.host = r.host; state.folders = r.folders || []; state.exits = r.exits || [];
     const ids = new Set(r.inbounds.map((i) => i.id)); [...state.sel].forEach((x) => ids.has(x) || state.sel.delete(x));
   }
   catch (e) { state.inbounds = []; }
@@ -526,6 +526,30 @@ function clientStatus(cl) {
   return d <= 0 ? `<span dir="auto" class="pill warn">${t("expired")}</span>` : `<span dir="auto" class="pill ${d <= 3 ? "warn" : ""}">${d} ${t("daysLeft")}</span>`;
 }
 
+// ---------- exit per inbound: Direct / an ipsiphon exit (ipsiphon.go) ----------
+const ccFlag = (cc) => (cc || "").toLowerCase().replace(/[a-z]/g, (c) => String.fromCodePoint(0x1F1E6 + c.charCodeAt(0) - 97));
+const ccName = (cc) => { try { return new Intl.DisplayNames([lang, "en"], { type: "region" }).of(cc.toUpperCase()) || cc.toUpperCase(); } catch (e) { return cc.toUpperCase(); } };
+const ipsModel = (id) => (id.startsWith("wg-") ? "WireGuard·hide.me" : id.startsWith("pv-") ? "WireGuard·Proton" : "Psiphon");
+const ipsName = (id) => `${ccFlag(id.slice(-2))} ${ccName(id.slice(-2))} · ${ipsModel(id)}`;
+function exitLabel(o) {
+  if (o.id === "direct") return t("exDirect");
+  if (o.id === "warp") return "WARP";
+  return ipsName(o.id.slice(4)) + (o.missing ? " · " + t("exGone") : o.on === false ? " · " + t("exOffBlocked") : o.state && o.state !== "active" ? " · " + t("exDown") : "");
+}
+function exitOpts(cur) {
+  const opts = (state.exits || []).filter((o) => o.on !== false || o.id === cur);
+  if (cur && !opts.some((o) => o.id === cur)) opts.push({ id: cur, missing: cur !== "warp" });
+  return opts.map((o) => `<option value="${esc(o.id)}"${o.id === (cur || "direct") ? " selected" : ""}>${esc(exitLabel(o))}</option>`).join("");
+}
+function exitRow(ib, idx) {
+  if (ib.system) return "";
+  if (!ib.tag) return `<div class="relays"><span class="muted">${t("exitT")}:</span><span class="muted small">${t("exNeedTag")}</span></div>`;
+  const cur = ib.exit || "direct", o = (state.exits || []).find((x) => x.id === cur) || { missing: cur !== "direct" && cur !== "warp" };
+  const bad = cur.startsWith("ips:") && (o.missing || o.on === false || o.state !== "active");
+  return `<div class="relays exitrow"><span class="muted">${t("exitT")} ${qm("exitQ")}:</span><select class="exitsel" data-exit="${idx}">${exitOpts(cur)}</select>${bad ? `<span class="pill bad" title="${esc(t("exKill"))}">${t("exBlocked")}</span>` : ""}</div>`;
+}
+async function setExit(tag, exit) { await api("POST", "api/exit", { tag, exit }); }
+
 function renderInbounds() {
   const list = $("#inboundList");
   if (!state.status.core.installed) { list.innerHTML = `<div class="card empty">${esc(t("hintMissing"))}</div>`; return; }
@@ -545,6 +569,7 @@ function renderInbounds() {
           ${ib.system ? "" : `<button class="btn small danger" data-act="delInbound" data-i="${idx}">${t("del")}</button>`}
         </div>
       </div>
+      ${exitRow(ib, idx)}
       ${(ib.relays || []).some((r) => !r.tunnel) ? `<div class="relays"><span class="muted">${t("relay")}:</span>${ib.relays.map((r, ri) => r.tunnel ? "" :
         `<span class="chip">${esc((r.name ? r.name + " · " : "") + r.address + (r.port ? ":" + r.port : ""))}<button title="${t("del")}" data-act="delRelay" data-i="${idx}" data-r="${ri}">×</button></span>`).join("")}</div>` : ""}
       ${ib.tunnels && ib.tunnels.length ? `<div class="relays"><span class="muted">${t("tunnels")}:</span>${ib.tunnels.map((x) => {
@@ -622,6 +647,11 @@ $("#moveSelBtn").onclick = guard(async () => {
   };
 });
 
+$("#inboundList").addEventListener("change", guard(async (e) => {
+  const s = e.target.closest("select[data-exit]"); if (!s) return;
+  const ib = state.inbounds[+s.dataset.exit]; s.disabled = true;
+  try { await setExit(ib.tag, s.value); toast(t("saved")); } finally { s.disabled = false; refreshInbounds(); }
+}));
 $("#inboundList").addEventListener("change", (e) => {
   const id = e.target.dataset.sel; if (id === undefined) return;
   e.target.checked ? state.sel.add(id) : state.sel.delete(id); renderSubBar();
@@ -668,6 +698,7 @@ async function openInboundForm(ed) {
     <label>${t("port")}<input name="port" inputmode="numeric" dir="ltr" value="${fp.port || ""}" required></label>
     <label>${t("tag")}<input name="tag"></label>
     <label>${t("folder")}<select name="folder">${folderOpts(state.folders, ed ? ((state.inbounds.find((x) => x.id === ed.id) || {}).folder || "") : "")}</select></label>
+    <label><span>${t("exitT")} ${qm("exitQ")}</span><select name="exit">${exitOpts(ed ? ((state.inbounds.find((x) => x.id === ed.id) || {}).exit || "direct") : "direct")}</select></label>
    </div>
    <div class="form ibpane hidden" data-pane="stream">
     <label data-show="netsel">${t("network")}<select name="network"><option>tcp</option><option>ws</option><option>grpc</option><option>xhttp</option><option>httpupgrade</option><option>kcp</option></select></label>
@@ -822,11 +853,17 @@ async function openInboundForm(ed) {
     Object.keys(d).filter((k) => k.startsWith("r_") || k.startsWith("pv_")).forEach((k) => delete d[k]);
     try {
       if (ed && d.network === ed.form.network) d.headerType = ed.form.headerType;
+      const exit = d.exit || "direct"; delete d.exit;
       if (ed) {
         const folder = d.folder || ""; delete d.folder;
         await api("POST", "api/inbounds/edit", { ...d, id: ed.id });
-        if (folder !== ((state.inbounds.find((x) => x.id === ed.id) || {}).folder || "")) await api("POST", "api/folders/move", { kind: "in", folder, ids: [ed.id] });
-      } else await api("POST", "api/inbounds", { ...d, nonce });
+        const was = state.inbounds.find((x) => x.id === ed.id) || {};
+        if (folder !== (was.folder || "")) await api("POST", "api/folders/move", { kind: "in", folder, ids: [ed.id] });
+        if (exit !== (was.exit || "direct") && !ed.id.startsWith("#")) await setExit(ed.id, exit);
+      } else {
+        const res = await api("POST", "api/inbounds", { ...d, nonce });
+        if (exit !== "direct" && res && res.id && !res.id.startsWith("#")) await setExit(res.id, exit);
+      }
       closeModal(); toast(ed ? t("saved") : t("done")); refreshInbounds();
     } catch (e) { $("#ibErr").textContent = e.message; } finally { btn.disabled = false; }
   };
@@ -1098,6 +1135,7 @@ function openUser(u) {
     <label class="chk"><input type="checkbox" name="fromFirstUse" ${u && u.startDays ? "checked" : ""}> ${t("firstUse")}</label>
     <label>${isNew ? t("limitGB") : t("setLimit")}<input name="limitGB" type="number" min="0" step="0.5" ${isNew ? 'value="0"' : `placeholder="${t("limitGB")}"`}></label>
     <label class="chk"><input type="checkbox" name="monthly" ${u && u.monthly ? "checked" : ""}> ${t("monthly")}</label>
+    <label class="chk"><input type="checkbox" name="countryExits" ${u && u.countryExits ? "checked" : ""}> ${t("cxT")} ${qm("cxH")}</label>
   </form>
   ${isNew ? "" : `<div class="udaily"><div class="muted small">${t("dailyUse")} <span id="usDayTot" dir="ltr"></span></div><div class="uchart" id="usChart" dir="ltr"></div></div>`}
   <div class="pickhead"><label>${t("pickInbounds")}</label>${boxes ? `<span><button type="button" class="btn small" id="usAll">${t("selAll")}</button> <button type="button" class="btn small" id="usNone">${t("selNone")}</button></span>` : ""}</div>
@@ -1112,9 +1150,9 @@ function openUser(u) {
     const d = Object.fromEntries(new FormData($("#usForm")));
     const inbounds = [...$("#usIbs").querySelectorAll("input[data-ib]:checked")].map((x) => x.dataset.ib);
     const follow = [...$("#usIbs").querySelectorAll("input[data-follow]:checked")].map((x) => x.dataset.follow);
-    const fromFirstUse = !!d.fromFirstUse, monthly = !!d.monthly;
-    if (isNew) return { email: d.email.trim(), expiryDays: +d.expiryDays, limitGB: +d.limitGB, fromFirstUse, monthly, inbounds, follow, folder: d.folder || "" };
-    const body = { email: (d.email || "").trim() || u.email, inbounds, follow, folder: d.folder || "", setInbounds: true, enable: !!u.disabled, fromFirstUse, monthly, ...extra };
+    const fromFirstUse = !!d.fromFirstUse, monthly = !!d.monthly, countryExits = !!d.countryExits;
+    if (isNew) return { email: d.email.trim(), expiryDays: +d.expiryDays, limitGB: +d.limitGB, fromFirstUse, monthly, countryExits, inbounds, follow, folder: d.folder || "" };
+    const body = { email: (d.email || "").trim() || u.email, inbounds, follow, folder: d.folder || "", setInbounds: true, enable: !!u.disabled, fromFirstUse, monthly, countryExits, ...extra };
     if (d.expiryDays !== "") { body.setExpiry = true; body.expiryDays = +d.expiryDays; }
     if (d.limitGB !== "") { body.setLimit = true; body.limitGB = +d.limitGB; }
     return body;
@@ -1277,6 +1315,7 @@ async function loadSettings() {
   $("#liveOpt").checked = s.liveDetail !== "false";
   loadXray().catch(() => {});
   loadWarp().catch(() => {});
+  loadIps().catch(() => {});
   loadBBR().catch(() => {});
   const list = await api("GET", "api/backups");
   $("#backupList").innerHTML = list.length ? list.map((n) => `<div class="item"><span title="${esc(n)}">${bkTime(n)}</span><button class="btn small" data-restore="${esc(n)}">${t("restore")}</button></div>`).join("") : `<p class="muted">—</p>`;
@@ -1323,6 +1362,7 @@ async function saveWarp(renew) {
       inbounds: [...$("#warpIns").querySelectorAll("input:checked")].map((i) => i.value),
       ...($("#warpForm").license.value.trim() ? { license: $("#warpForm").license.value.trim() } : {}) }));
     toast(t("saved"));
+    loadIps().catch(() => {}); // Calls (UDP) follows WARP
     if ($("#warpOn").checked) loadWarp(true).catch(() => {});
   } catch (e) {
     if (/trace|timeout|deadline|reset by peer|answer/i.test(e.message || "")) e.message += " — " + t("warpRetry");
@@ -1332,6 +1372,227 @@ async function saveWarp(renew) {
 $("#warpForm").addEventListener("submit", guard(async (e) => { e.preventDefault(); await saveWarp(false); }));
 $("#warpCheck").onclick = guard(async () => { const b = $("#warpCheck"); b.disabled = true; try { await loadWarp(true); } finally { b.disabled = false; } });
 $("#warpRenew").onclick = guard(async () => { if (confirm(t("warpRenewQ"))) await saveWarp(true); });
+
+// ---------- ipsiphon: Exits card: Psiphon, WireGuard·hide.me, WireGuard·Proton (ipsiphon*.go) ----------
+let ipsData = null, pvLoginState = null;
+const swHTML = (attr, on, dis) => `<label class="sw"><input type="checkbox" ${attr}${on ? " checked" : ""}${dis ? " disabled" : ""}><span></span></label>`;
+function ipsStatus(id, on, st) {
+  const tr = (ipsData.traces || {})[id];
+  if (!on) return `<span class="ipsst muted"><i class="dot off"></i>${t("ipsOff")}</span>`;
+  if (st !== "active") return `<span class="ipsst err"><i class="dot bad"></i>${esc(st || "?")}</span>`;
+  if (tr && tr.err) return `<span class="ipsst err"><i class="dot bad"></i>${t("ipsFail")}</span>`;
+  return `<span class="ipsst ok-text"><i class="dot"></i>${t("ipsUp")}</span>`;
+}
+function ipsTraceLine(id, cc) {
+  const tr = (ipsData.traces || {})[id];
+  if (!tr) return "";
+  if (tr.err) return `<div class="small err" dir="ltr">${esc(tr.err)}</div>`;
+  const other = tr.cc && tr.cc.toLowerCase() !== cc && !(cc === "gb" && tr.cc === "UK") ? ` <span class="pill warn">${t("ipsOther").replace("{cc}", esc(tr.cc))}</span>` : "";
+  const dns = tr.dnsIP ? (tr.leak ? `<span class="err">${esc(t("ipsDNSleak").replace("{ip}", tr.dnsIP))}</span>` : `<span class="ok-text">${esc(t("ipsDNSok").replace("{ip}", tr.dnsIP).replace("{geo}", tr.dnsGeo || ""))}</span>`) : tr.dnsErr ? `<span class="warn-text">DNS: ${esc(tr.dnsErr)}</span>` : "";
+  return `<div class="small" dir="ltr">${esc(tr.ip)} · ${esc([tr.city, tr.country || tr.cc].filter(Boolean).join(", "))}${tr.ms ? " · " + tr.ms + " ms" : ""}${other}</div><div class="small">${dns}</div>`;
+}
+function ipsUse(id) {
+  const e = (ipsData.exits || []).find((x) => x.id === id) || {};
+  const ins = e.inbounds || [], doms = (e.domains || "").split(/\s+/).filter(Boolean).length;
+  const both = (e.alsoWarp || []).length ? ` · <span class="warn-text">${esc(t("ipsWarpBoth").replace("{tags}", e.alsoWarp.join(", ")))}</span>` : "";
+  return ins.length || doms ? `<div class="muted small">${t("inbounds")}: ${ins.length ? ins.map(esc).join(", ") : "—"}${doms ? " · " + t("ipsSitesN").replace("{n}", doms) : ""}${both}</div>` : "";
+}
+function ipsRow(id, cc, name, sub, on, st, extra, disSw) {
+  return `<div class="item ipsrow2"><div class="ipsl">${swHTML(`data-sw="${id}"`, on, disSw)}<span class="pill gray" dir="ltr">${cc.toUpperCase()}</span>
+    <div><b>${ccFlag(cc)} ${esc(name)}</b><div class="muted small" dir="ltr">${sub}</div>${ipsTraceLine(id, cc)}${ipsUse(id)}</div></div>
+    <div class="ipsr">${ipsStatus(id, on, st)}${extra || ""}<button class="btn small" type="button" data-test="${id}"${on ? "" : " disabled"}>${t("ipsTest")}</button><button class="btn small ghost" type="button" data-ipsdom="${id}"${on ? "" : " disabled"}>${t("ipsSites")}</button></div></div>`;
+}
+function ipsHead(model, title, hint) {
+  const on = (ipsData.models || {})[model] !== false;
+  return `<div class="ipshead"><div><h4 class="ipssub">${esc(title)}</h4><p class="muted small">${esc(hint)}</p></div>${swHTML(`data-model="${model}"`, on)}</div>`;
+}
+function showIps(p) {
+  ipsData = p;
+  const psi = p.psiphon || {}, wg = p.wireguard || {}, pv = p.proton || {}, mod = p.models || {};
+  // Psiphon
+  let h = ipsHead("psi", t("ipsPsiT"), t("ipsPsiH"));
+  if (!psi.archOK) h += `<p class="err small">${esc(psi.archMsg || "")}</p>`;
+  else h += `<div class="stack${mod.psi === false ? " ipsdim" : ""}">${(psi.countries || []).map((c) => ipsRow(c.id, c.cc, ccName(c.cc), `127.0.0.1:${c.port}`, c.on, c.state,
+    c.installed && !c.on ? `<button class="btn small danger" type="button" data-psidel="${c.cc}" title="${esc(t("ipsDelQ").replace("{cc}", ccName(c.cc)))}">×</button>` : "", mod.psi === false)).join("")}</div>`;
+  $("#ipsPsi").innerHTML = h;
+  // hide.me
+  const j = p.job || {};
+  h = ipsHead("wg", t("ipsHmT"), t("ipsHmH")) + `<p class="small warn-text">${esc(t("wgSpeed"))}</p>`;
+  h += `<p class="small">${!wg.installed ? `${esc(t("wgNotInst").replace("{c}", wg.commit || ""))} <button class="btn small primary" type="button" id="wgInstall"${j.running ? " disabled" : ""}>${t("wgInstall")}</button>`
+    : wg.patched ? `<span class="pill ok">✓</span> ${esc(t("wgOK").replace("{d}", wg.dir || ""))}` : `<span class="err">${esc(wg.patchErr || "")}</span>`}</p>`;
+  if (wg.installed) h += `<div class="stack${mod.wg === false ? " ipsdim" : ""}">${(wg.locations || []).map((l) => {
+    const acc = l.account;
+    if (!acc) return `<div class="item ipsrow2"><div class="ipsl">${swHTML("", false, true)}<span class="pill gray" dir="ltr">${l.cc.toUpperCase()}</span><div><b>${ccFlag(l.cc)} ${esc(ccName(l.cc))}</b><div class="muted small">${t("wgNoAcc")}</div></div></div>
+      <div class="ipsr">${wg.patched ? `<button class="btn small primary" type="button" data-wgacc="${l.cc}">${t("wgAccount")}</button>` : ""}</div></div>`;
+    const exp = l.expiry ? t("wgExp").replace("{d}", esc(l.expiry)) : t("wgExpUnk");
+    const sub = `127.0.0.1:${l.port} · ${esc(l.username || acc)} · ${exp}${l.owned ? "" : " · " + esc(t("ipsShared"))}`;
+    return ipsRow(l.id, l.cc, ccName(l.cc), sub, l.on && mod.wg !== false, l.state,
+      `<button class="btn small ghost" type="button" data-wgexp="${l.cc}">${t("wgSetExp")}</button>${l.owned ? `<button class="btn small danger" type="button" data-wgdel="${l.cc}">×</button>` : ""}`, mod.wg === false);
+  }).join("")}</div>`;
+  $("#ipsHM").innerHTML = h;
+  // Proton
+  h = ipsHead("pv", t("ipsPvT"), t("ipsPvH"));
+  h += `<div class="stack${mod.pv === false ? " ipsdim" : ""}">${(pv.accounts || []).map((a) => `<div class="pvacct"><div class="row-between"><b dir="ltr">${esc(a.username)} · Proton ${esc(a.plan || "")}</b>
+      <span><button class="btn small" type="button" data-pvedit="${a.id}">${t("pvEdit")}</button> <button class="btn small danger" type="button" data-pvdel="${a.id}">${t("pvDel")}</button></span></div>
+      <div class="muted small">${esc(t("pvPick").replace("{n}", (a.countries || []).length).replace("{max}", a.max || 4))}${a.maxConnect && (a.countries || []).length > a.maxConnect ? ` · <span class="warn-text">${esc(t("pvMaxWarn").replace("{m}", a.maxConnect))}</span>` : ""}</div>
+      ${(a.countries || []).map((c) => ipsRow(c.id, c.cc, ccName(c.cc), `127.0.0.1:${c.port} · ${esc(c.server || "")}${c.city ? " · " + esc(c.city) : ""}`, c.on && mod.pv !== false, c.state, "", mod.pv === false)).join("")}</div>`).join("")}</div>`;
+  h += `<div id="pvForm" class="pvform"></div>`;
+  $("#ipsPV").innerHTML = h;
+  pvRenderForm();
+  // Calls (UDP): block or WARP
+  const calls = p.calls === "warp" ? "warp" : "block", wOn = !!p.warpOn;
+  $("#ipsCalls").innerHTML = `<div class="ipshead"><div><h4 class="ipssub">${esc(t("ipsCallsT"))}</h4><p class="muted small">${esc(t("ipsCallsH"))}</p></div>
+    <select id="ipsCallsSel" aria-label="${esc(t("ipsCallsT"))}"><option value="block"${calls === "block" ? " selected" : ""}>${esc(t("ipsCallsBlock"))}</option><option value="warp"${calls === "warp" ? " selected" : ""}${wOn || calls === "warp" ? "" : " disabled"}>${esc(t("ipsCallsWarp"))}</option></select></div>
+    ${calls === "warp" && wOn ? `<p class="small warn-text">${esc(t("ipsCallsNote"))}</p>` : ""}${calls === "warp" && !wOn ? `<p class="small err">${esc(t("ipsCallsOffW"))}</p>` : ""}${!wOn && calls !== "warp" ? `<p class="muted small">${esc(t("ipsCallsNeedW"))}</p>` : ""}`;
+  const bl = p.blocked || [];
+  $("#ipsBlocked").classList.toggle("hidden", !bl.length);
+  $("#ipsBlocked").textContent = bl.length ? t("ipsBlockedL").replace("{list}", bl.join(", ")) : "";
+  $("#ipsJob").textContent = j.running ? t("ipsInstalling") : j.log || "";
+  $("#ipsJob").classList.toggle("hidden", !j.running && !j.log);
+  clearTimeout(showIps.timer);
+  if (j.running) showIps.timer = setTimeout(() => state.view === "settings" && loadIps().then(() => { if (!ipsData.job.running) refreshInbounds(); }).catch(() => {}), 4000);
+}
+// Proton add-account / country picker
+function pvRenderForm() {
+  const box = $("#pvForm"); if (!box) return;
+  const s = pvLoginState;
+  if (!s) { box.innerHTML = `<button class="btn small" type="button" id="pvOpen">${esc((ipsData.proton?.accounts || []).length ? t("pvAnother") : "+ " + t("pvAdd"))}</button>`; return; }
+  if (s.step === "pick") {
+    const max = s.max || 4, mine = new Set(s.mine || []);
+    box.innerHTML = `<h4 class="ipssub" dir="ltr">${esc(s.username)} · Proton ${esc(s.plan || "")}</h4>
+      <p class="small" id="pvCount"></p>
+      <div class="pvgrid">${(s.countries || []).map((c) => {
+        const taken = c.usedBy && c.usedBy !== s.account && !(s.login && mine.has(c.cc));
+        return `<label class="pitem${taken ? " muted" : ""}"><input type="checkbox" data-pvcc="${c.cc}"${(s.sel || mine).has(c.cc) ? " checked" : ""}${taken || c.servers === 0 ? " disabled" : ""}>
+        <span>${ccFlag(c.cc)} ${esc(ccName(c.cc))} <span class="pill gray" dir="ltr">${c.cc.toUpperCase()}</span>${taken ? ` <small>${esc(t("pvTaken").replace("{u}", c.usedByName || ""))}</small>` : c.servers != null ? ` <small dir="ltr">${esc(t("pvServers").replace("{n}", c.servers).replace("{l}", c.load ?? "—"))}</small>` : ""}</span></label>`;
+      }).join("")}</div>
+      <p class="err small" id="pvErr">${esc(s.err || "")}</p>
+      <div class="actions"><button class="btn primary" type="button" id="pvSave">${t("pvSave")}</button><button class="btn" type="button" id="pvCancel">${t("cancel")}</button></div>`;
+    const upd = () => {
+      const n = box.querySelectorAll("input[data-pvcc]:checked").length;
+      $("#pvCount").innerHTML = esc(t("pvPick").replace("{n}", n).replace("{max}", max)) + (s.maxConnect && n > s.maxConnect ? ` · <span class="warn-text">${esc(t("pvMaxWarn").replace("{m}", s.maxConnect))}</span>` : "");
+      $("#pvCount").classList.toggle("err", n > max);
+      box.querySelectorAll("input[data-pvcc]").forEach((x) => { if (!x.checked && !x.dataset.lock) x.disabled = n >= max || x.closest(".muted") != null; });
+    };
+    box.querySelectorAll("input[data-pvcc]").forEach((x) => { if (x.disabled) x.dataset.lock = "1"; });
+    box.addEventListener("change", upd); upd();
+    return;
+  }
+  box.innerHTML = `<h4 class="ipssub">${t("pvAdd")}</h4>
+    <form class="form" id="pvLoginForm" autocomplete="off">
+    <label>${t("pvUser")}<input name="username" dir="ltr" autocomplete="off" placeholder="user@proton.me" value="${esc(s.username || "")}" required></label>
+    <label>${t("pvPass")}<input name="password" type="password" dir="ltr" autocomplete="new-password" required></label>
+    <label>${t("pvCode")}<input name="code" dir="ltr" inputmode="numeric" autocomplete="one-time-code" placeholder="${esc(t("pvOptional"))}"></label></form>
+    ${s.hv ? `<p class="small warn-text">${esc(t("pvHV"))}</p><p class="small" dir="ltr"><a href="${esc(s.hv.url)}" target="_blank" rel="noopener noreferrer">${esc(s.hv.url)}</a></p>` : ""}
+    ${s.need2fa ? `<p class="small warn-text">${esc(t("pvNeed2FA"))}</p>` : ""}
+    <p class="muted small">${esc(t("pvPassH"))}</p><p class="err small" id="pvErr">${esc(s.err || "")}</p>
+    <div class="actions"><button class="btn primary" type="button" id="pvGo">${s.hv ? t("pvRetry") : t("pvLogin")}</button><button class="btn" type="button" id="pvCancel">${t("cancel")}</button></div>`;
+}
+$("#ipsPV").addEventListener("click", guard(async (e) => {
+  if (e.target.closest("#pvOpen")) { pvLoginState = { step: "login" }; pvRenderForm(); return; }
+  if (e.target.closest("#pvCancel")) { pvLoginState = null; pvRenderForm(); return; }
+  const ed = e.target.closest("[data-pvedit]");
+  if (ed) {
+    const a = (ipsData.proton.accounts || []).find((x) => x.id === ed.dataset.pvedit); if (!a) return;
+    pvLoginState = { step: "pick", account: a.id, username: a.username, plan: a.plan, maxConnect: a.maxConnect, max: a.max,
+      countries: ipsData.proton.countries || [], mine: (a.countries || []).map((c) => c.cc) };
+    pvRenderForm(); $("#pvForm").scrollIntoView({ block: "nearest" }); return;
+  }
+  const dl = e.target.closest("[data-pvdel]");
+  if (dl) {
+    const a = (ipsData.proton.accounts || []).find((x) => x.id === dl.dataset.pvdel) || {};
+    if (!confirm(t("pvDelQ").replace("{u}", a.username || ""))) return;
+    showIps(await api("POST", "api/ipsiphon/proton/remove", { account: dl.dataset.pvdel })); refreshInbounds(); toast(t("done")); return;
+  }
+  if (e.target.closest("#pvGo")) {
+    const f = $("#pvLoginForm"), b = $("#pvGo"), s = pvLoginState;
+    const body = { username: f.username.value.trim(), password: f.password.value, code: f.code.value.trim() };
+    if (s.hv) { body.hvToken = s.hv.token; body.hvType = (s.hv.methods || [])[0] || "captcha"; }
+    b.disabled = true; $("#pvErr").textContent = t("wgLoggingIn").replace("hide.me", "Proton");
+    try {
+      const r = await api("POST", "api/ipsiphon/proton/login", body);
+      body.password = ""; f.password.value = "";
+      if (r.hv) pvLoginState = { step: "login", username: body.username, hv: r.hv };
+      else if (r.need2fa) pvLoginState = { step: "login", username: body.username, need2fa: true, err: r.error || "" };
+      else pvLoginState = { step: "pick", login: r.login, username: r.username, plan: r.plan, maxConnect: r.maxConnect, max: r.max, countries: r.countries, mine: r.mine };
+    } catch (err) { body.password = ""; f.password.value = ""; s.err = err.message; s.username = body.username; }
+    pvRenderForm(); return;
+  }
+  if (e.target.closest("#pvSave")) {
+    const s = pvLoginState, b = $("#pvSave");
+    const countries = [...$("#pvForm").querySelectorAll("input[data-pvcc]:checked")].map((x) => x.dataset.pvcc);
+    s.sel = new Set(countries);
+    if (countries.length > (s.max || 4)) { $("#pvErr").textContent = t("pvPick").replace("{n}", countries.length).replace("{max}", s.max || 4); return; }
+    b.disabled = true; $("#pvErr").textContent = t("pvSaving");
+    try {
+      const r = await api("POST", "api/ipsiphon/proton/save", s.login ? { login: s.login, countries } : { account: s.account, countries });
+      pvLoginState = null; showIps(r); refreshInbounds(); toast(t("done"));
+    } catch (err) { s.err = err.message; pvRenderForm(); loadIps().catch(() => {}); }
+  }
+}));
+async function loadIps() { showIps(await api("GET", "api/ipsiphon")); }
+$("#ipsCalls").addEventListener("change", guard(async (e) => {
+  const sel = e.target.closest("#ipsCallsSel"); if (!sel) return;
+  sel.disabled = true;
+  try { showIps(await api("POST", "api/ipsiphon/calls", { mode: sel.value })); refreshInbounds(); toast(t("saved")); }
+  catch (err) { loadIps().catch(() => {}); throw err; }
+}));
+$("#ipsCard").addEventListener("change", guard(async (e) => {
+  const m = e.target.closest("input[data-model]");
+  const s = e.target.closest("input[data-sw]");
+  if (!m && !s) return;
+  const x = m || s; x.disabled = true;
+  try {
+    if (m) showIps(await api("POST", "api/ipsiphon/model", { model: m.dataset.model, on: m.checked }));
+    else {
+      if (s.dataset.sw.startsWith("psi-") && s.checked) toast(t("ipsStarting"));
+      showIps(await api("POST", "api/ipsiphon/switch", { id: s.dataset.sw, on: s.checked }));
+    }
+    refreshInbounds();
+  } catch (err) { x.checked = !x.checked; x.disabled = false; throw err; }
+}));
+$("#ipsCard").addEventListener("click", guard(async (e) => {
+  const tb = e.target.closest("[data-test]");
+  if (tb) { tb.disabled = true; tb.textContent = t("ipsTesting"); try { showIps(await api("POST", "api/ipsiphon/test", { id: tb.dataset.test })); } finally { tb.disabled = false; tb.textContent = t("ipsTest"); } return; }
+  const d = e.target.closest("[data-psidel]");
+  if (d) { if (!confirm(t("ipsDelQ").replace("{cc}", ipsName("psi-" + d.dataset.psidel)))) return; showIps(await api("POST", "api/ipsiphon/psiphon/remove", { cc: d.dataset.psidel })); toast(t("done")); return; }
+  const s = e.target.closest("[data-ipsdom]"); if (!s) return;
+  const id = s.dataset.ipsdom, ex = (ipsData.exits || []).find((x) => x.id === id) || {};
+  openModal(`<h3>${esc(ipsName(id))} · ${t("ipsSites")}</h3><p class="muted small">${esc(t("ipsSitesH"))}</p>
+  <form class="form" id="ipsDomForm"><label>${t("warpDoms")}<textarea name="domains" rows="7" dir="ltr" placeholder="openai.com&#10;geosite:netflix">${esc(ex.domains || "")}</textarea></label></form>
+  <p id="ipsDomErr" class="err"></p><div class="actions"><button class="btn primary" id="ipsDomGo">${t("save")}</button><button class="btn" data-close>${t("cancel")}</button></div>`);
+  $("#ipsDomGo").onclick = async () => {
+    try { showIps(await api("POST", "api/ipsiphon/domains", { id, domains: $("#ipsDomForm").domains.value })); closeModal(); toast(t("saved")); }
+    catch (err) { $("#ipsDomErr").textContent = err.message; }
+  };
+}));
+$("#ipsCheck").onclick = guard(async () => { const b = $("#ipsCheck"); b.disabled = true; b.textContent = t("ipsTesting"); try { showIps(await api("POST", "api/ipsiphon/test", {})); } finally { b.disabled = false; b.textContent = t("ipsTestAll"); } });
+$("#ipsHM").addEventListener("click", guard(async (e) => {
+  if (e.target.closest("#wgInstall")) { showIps({ ...ipsData, job: await api("POST", "api/ipsiphon/wg/install", {}) }); return; }
+  const a = e.target.closest("[data-wgacc]"); if (a) return wgAccountForm(a.dataset.wgacc);
+  const d = e.target.closest("[data-wgdel]");
+  if (d) { if (!confirm(t("wgDelQ").replace("{cc}", ipsName("wg-" + d.dataset.wgdel)))) return; showIps(await api("POST", "api/ipsiphon/wg/remove", { cc: d.dataset.wgdel })); refreshInbounds(); toast(t("done")); return; }
+  const x = e.target.closest("[data-wgexp]"); if (!x) return;
+  const cur = ((ipsData.wireguard || {}).locations || []).find((l) => l.cc === x.dataset.wgexp) || {};
+  const v = prompt(t("wgExpiry"), cur.expiry || ""); if (v === null) return;
+  showIps(await api("POST", "api/ipsiphon/wg/expiry", { cc: x.dataset.wgexp, expiry: v.trim() })); toast(t("saved"));
+}));
+function wgAccountForm(cc) {
+  openModal(`<h3>${esc(ipsName("wg-" + cc))} · ${t("wgAccount")}</h3><p class="small warn-text">${esc(t("wgSpeed"))}</p>
+  <form class="form" id="wgAccForm" autocomplete="off"><label>${t("wgUser")}<input name="username" dir="ltr" autocomplete="off" required></label>
+  <label>${t("wgPass")}<input name="password" type="password" dir="ltr" autocomplete="new-password" required></label>
+  <label>${t("wgExpiry")}<input name="expiry" dir="ltr" placeholder="2027-01-21"></label></form>
+  <p class="muted small">${esc(t("wgPassH"))}</p><p id="wgAccErr" class="err"></p>
+  <div class="actions"><button class="btn primary" id="wgAccGo">${t("save")}</button><button class="btn" data-close>${t("cancel")}</button></div>`);
+  $("#wgAccGo").onclick = async () => {
+    const f = $("#wgAccForm"), b = $("#wgAccGo"); b.disabled = true; $("#wgAccErr").textContent = t("wgLoggingIn");
+    try {
+      const body = { cc, username: f.username.value.trim(), password: f.password.value, expiry: f.expiry.value.trim() };
+      f.password.value = "";
+      showIps(await api("POST", "api/ipsiphon/wg/account", body)); body.password = ""; closeModal(); toast(t("done")); refreshInbounds();
+    } catch (err) { $("#wgAccErr").textContent = err.message; } finally { b.disabled = false; }
+  };
+}
 $("#liveOpt").addEventListener("change", guard(async (e) => {
   await api("POST", "api/settings/live", { on: e.target.checked }); toast(t("saved")); await refreshStatus();
 }));

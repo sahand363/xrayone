@@ -49,7 +49,7 @@ func (a *App) handleUsers(w http.ResponseWriter, r *http.Request) {
 		n, s := streamInfo(ib)
 		ibs = append(ibs, userInbound{ID: id, Tag: tag, Folder: of[id], Protocol: asStr(ib.Get("protocol")), Port: asStr(ib.Get("port")), Network: n, Security: s})
 		for _, cv := range clientsOf(ib) {
-			if e := asStr(asMap(cv).Get("email")); e != "" && !isTunnelEmail(e) {
+			if e := asStr(asMap(cv).Get("email")); e != "" && !isTunnelEmail(e) && !isExtraEmail(e) {
 				on[e] = append(on[e], id)
 			}
 		}
@@ -239,6 +239,12 @@ func (a *App) handleEditUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.store.Update(req.Email, func(m *ClientMeta) { applyLimits(m, req.clientReq, false) })
+	if req.CountryExits != nil && !req.SetInbounds {
+		if err := a.ipsRewrite(); err != nil {
+			fail(w, 400, err)
+			return
+		}
+	}
 	if req.SetInbounds {
 		if err := a.setUserInbounds(req.Email, a.applyFolders(req.Email, req.userReq)); err != nil {
 			fail(w, 400, err)

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,8 +28,14 @@ const (
 	warpProbe = "xo-warp-probe"
 	// Cloudflare's WARP endpoint as an address, so the outbound needs no DNS.
 	warpEndpoint = "162.159.192.1:2408"
-	warpRegURL   = "https://api.cloudflareclient.com/v0a2158/reg"
+
+	warpRegURL = "https://api.cloudflareclient.com/v0a2158/reg"
 )
+
+// warpEndpoints: other WARP ports/addresses tried, in order, when WARP does
+// not answer on the current one (some networks get "port unreachable" on
+// 2408 while other WARP ports work).
+var warpEndpoints = []string{"162.159.192.1:2408", "162.159.192.1:4500", "162.159.192.1:1701", "162.159.192.1:854", "162.159.195.1:500"}
 
 // warpDefaultDomains: a starting list shown when the box is empty.
 var warpDefaultDomains = []string{
@@ -55,12 +62,45 @@ type WarpSettings struct {
 	Inbounds []string     `json:"inbounds,omitempty"` // inbound tags sent wholly through WARP
 	License  string       `json:"license,omitempty"`  // WARP+ key
 	Probe    int          `json:"probe,omitempty"`    // loopback port of warpProbe
+	Endpoint string       `json:"endpoint,omitempty"` // WARP endpoint in use ("" = warpEndpoint)
 	Acct     *WarpAccount `json:"acct,omitempty"`
 }
 
 // isSystemTag: inbounds XRay One owns (tunnel parts and the WARP probe);
 // they never get clients and are not shown for editing.
 func isSystemTag(t string) bool { return isTunnelTag(t) || t == warpProbe }
+
+func (w *WarpSettings) endpoint() string {
+	if w.Endpoint != "" {
+		return w.Endpoint
+	}
+	return warpEndpoint
+}
+
+// warpFind: when WARP does not answer through the probe, try the other
+// endpoints one by one and keep the first that answers. ok=false: none did
+// (the settings come back with the endpoint they had).
+func warpFind(ws WarpSettings, apply func(WarpSettings) error, wait time.Duration) (WarpSettings, bool) {
+	if ws.Probe == 0 || warpReady(ws.Probe, wait) {
+		return ws, true
+	}
+	cur := ws.endpoint()
+	for _, ep := range warpEndpoints {
+		if ep == cur {
+			continue
+		}
+		try := ws
+		try.Endpoint = ep
+		if apply(try) != nil {
+			continue
+		}
+		if warpReady(ws.Probe, 12*time.Second) {
+			return try, true
+		}
+	}
+	_ = apply(ws)
+	return ws, false
+}
 
 func (s *Store) warpCopy() WarpSettings {
 	s.mu.Lock()
@@ -227,7 +267,11 @@ func setWarpParts(root *OMap, w *WarpSettings) {
 		obs = append(obs, om("protocol", "wireguard", "tag", warpOut, "settings", om(
 			"secretKey", a.Secret, "address", addr, "mtu", 1280, "reserved", res,
 			"domainStrategy", "ForceIPv4",
-			"peers", []any{om("publicKey", a.PeerPub, "endpoint", warpEndpoint, "allowedIPs", []any{"0.0.0.0/0", "::/0"})})))
+			// userspace WireGuard: as root Xray would otherwise make a kernel
+			// tun (wg0) on the host, whose handshake got no answer on some
+			// servers (and it puts WARP's address on the host)
+			"noKernelTun", true,
+			"peers", []any{om("publicKey", a.PeerPub, "endpoint", w.endpoint(), "allowedIPs", []any{"0.0.0.0/0", "::/0"})})))
 	}
 	if obs == nil {
 		obs = []any{}
@@ -350,7 +394,7 @@ func (a *App) handleWarpSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	next := WarpSettings{On: b.On, Domains: doms, Acct: acct, Inbounds: b.Inbounds, License: lic, Probe: probe}
+	next := WarpSettings{On: b.On, Domains: doms, Acct: acct, Inbounds: b.Inbounds, License: lic, Probe: probe, Endpoint: cur.Endpoint}
 	apply := func(ws WarpSettings) error {
 		if err := a.cfg.Mutate(func(root *OMap) error { setWarpParts(root, &ws); return nil }); err != nil {
 			return err
@@ -371,14 +415,21 @@ func (a *App) handleWarpSet(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, err)
 			return
 		}
-		if !warpReady(probe, 20*time.Second) {
+		found, ok := warpFind(stage, apply, 20*time.Second)
+		if !ok {
 			fail(w, 502, errors.New("WARP did not answer yet, so inbounds and sites were not moved to it; press Save again in a minute"))
 			return
 		}
+		next.Endpoint = found.Endpoint
 	}
 	if err := apply(next); err != nil {
 		fail(w, 500, err)
 		return
+	}
+	if b.On && probe > 0 {
+		// WARP on with nothing moved yet (or already checked above): make
+		// sure it answers, trying the other endpoints if not
+		_, _ = warpFind(next, apply, 15*time.Second)
 	}
 	a.handleWarpGet(w, r)
 }
@@ -444,5 +495,57 @@ func warpReady(port int, d time.Duration) bool {
 			return false
 		}
 		time.Sleep(1500 * time.Millisecond)
+	}
+}
+
+// warpWatchLoop keeps WARP answering: Cloudflare sometimes refuses one
+// connection ("port unreachable" for that source port) and keeps refusing it,
+// so a WARP that stops answering for about a minute is moved to the next
+// endpoint (the rewrite also restarts Xray, which gives a new source port).
+// While WARP is down its traffic, and the country exits' UDP sent to it, just
+// fails: nothing falls back to direct.
+func (a *App) warpWatchLoop() {
+	fails, tries := 0, 0
+	var last time.Time
+	for {
+		time.Sleep(30 * time.Second)
+		ws := a.store.warpCopy()
+		if !ws.On || ws.Acct == nil || ws.Probe == 0 {
+			fails, tries = 0, 0
+			continue
+		}
+		if _, err := warpTrace(ws.Probe, 8*time.Second); err == nil {
+			fails, tries = 0, 0
+			continue
+		}
+		fails++
+		// after a full round of endpoints, try again only every 10 minutes
+		gap := 90 * time.Second
+		if tries >= len(warpEndpoints) {
+			gap = 10 * time.Minute
+		}
+		if fails < 2 || time.Since(last) < gap {
+			continue
+		}
+		next := warpEndpoints[0]
+		for i, ep := range warpEndpoints {
+			if ep == ws.endpoint() {
+				next = warpEndpoints[(i+1)%len(warpEndpoints)]
+			}
+		}
+		ws.Endpoint = next
+		last, fails = time.Now(), 0
+		tries++
+		if err := a.cfg.Mutate(func(root *OMap) error { setWarpParts(root, &ws); return nil }); err != nil {
+			log.Printf("warp watch: %v", err)
+			continue
+		}
+		a.store.mu.Lock()
+		if a.store.Warp.On && a.store.Warp.Acct != nil {
+			a.store.Warp.Endpoint = next
+			_ = a.store.saveLocked()
+		}
+		a.store.mu.Unlock()
+		log.Printf("warp watch: WARP did not answer, moved to endpoint %s", next)
 	}
 }

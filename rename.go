@@ -91,6 +91,9 @@ func (a *App) renameClient(from, to string) error {
 		}
 	}
 	a.store.Clients[to] = m
+	if m.CountryExits { // its per-country configs follow the new name
+		go func() { _ = a.ipsRewrite() }()
+	}
 	a.usage.rename(from, to)
 	a.usage.save(true)
 	return a.store.saveLocked()
