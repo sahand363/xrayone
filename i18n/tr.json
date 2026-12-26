@@ -652,7 +652,7 @@
  "panel.cxT": "Per-country exits",
  "panel.cxH": "Adds one extra config per country exit that is on to this client's subscription (for example «Canada · Psiphon»), so the client picks the country in the app.",
  "panel.ipsCallsT": "Calls (UDP)",
- "panel.ipsCallsH": "Voice/video calls, QUIC and games use UDP, which the country exits cannot carry. Block (default): UDP is blocked and apps fall back to TCP. WARP: UDP of country-exit traffic (inbounds and per-country configs) goes out through this panel's WARP. DNS always stays on the country exit.",
+ "panel.ipsCallsH": "Voice/video calls, QUIC and games use UDP, which the country exits cannot carry. Block (default): UDP is blocked and apps fall back to TCP. WARP: UDP of country-exit traffic (inbounds and per-country configs) goes out through this panel's WARP. DNS always stays on the country exit. If a country exit is down, its UDP is blocked too (never direct) and goes back to WARP when the exit answers again.",
  "panel.ipsCallsBlock": "Block",
  "panel.ipsCallsWarp": "WARP",
  "panel.ipsCallsNote": "UDP leaves from WARP's location",

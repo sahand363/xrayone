@@ -451,7 +451,11 @@ func TestIpsCallsWarp(t *testing.T) {
 		m := map[string]string{}
 		for _, r := range asArr(asMap(root.Get("routing")).Get("rules")) {
 			rr := asMap(r)
-			m[asStr(rr.Get("ruleTag"))] = asStr(rr.Get("outboundTag"))
+			o := asStr(rr.Get("outboundTag"))
+			if b := asStr(rr.Get("balancerTag")); b != "" {
+				o = "bal:" + b
+			}
+			m[asStr(rr.Get("ruleTag"))] = o
 		}
 		return m
 	}
@@ -468,8 +472,30 @@ func TestIpsCallsWarp(t *testing.T) {
 	setWarpParts(root, &WarpSettings{On: true, Acct: &WarpAccount{Secret: "s", PeerPub: "p", Addr4: "172.16.0.2"}})
 	setIpsParts(root, p)
 	m = udpOuts(root)
-	if m["xo-ips-wg-gb-udp"] != warpOut || m["xo-ips-psi-ca-uudp"] != warpOut {
+	if m["xo-ips-wg-gb-udp"] != "bal:"+ipsUBal+"wg-gb" || m["xo-ips-psi-ca-uudp"] != "bal:"+ipsUBal+"psi-ca" {
 		t.Fatalf("warp on: %v", m)
+	}
+	// the exit's loopback: UDP -> WARP, TCP (probe) -> the exit; first in our rules
+	if m[ipsLB+"wg-gb-u"] != warpOut || m[ipsLB+"wg-gb-t"] != "xo-ips-wg-gb" || m[ipsLB+"psi-ca-u"] != warpOut {
+		t.Fatalf("loopback rules: %v", m)
+	}
+	first := ""
+	for _, r := range asArr(asMap(root.Get("routing")).Get("rules")) {
+		if tg := asStr(asMap(r).Get("ruleTag")); strings.HasPrefix(tg, ipsPrefix) {
+			first = tg
+			break
+		}
+	}
+	if !strings.HasPrefix(first, ipsLB) {
+		t.Fatalf("loopback rules must come first, got %s", first)
+	}
+	bals := asArr(asMap(root.Get("routing")).Get("balancers"))
+	if len(bals) != 2 || asStr(asMap(bals[0]).Get("fallbackTag")) != ipsBlock {
+		t.Fatalf("balancers: %v", bals)
+	}
+	ob := asMap(root.Get("observatory"))
+	if ob == nil || len(asArr(ob.Get("subjectSelector"))) != 2 || !hasOutbound(root, ipsLB+"wg-gb") || !hasOutbound(root, ipsBlock) {
+		t.Fatalf("observatory/outbounds: %v %s", ob, obTags(root))
 	}
 	if m["xo-ips-wg-gb-dns"] != ipsDNS+"wg-gb" || m["xo-ips-psi-ca-udns"] != ipsDNS+"psi-ca" || m["xo-ips-wg-gb-in"] != "xo-ips-wg-gb" {
 		t.Fatalf("dns/tcp must keep the exit: %v", m)
@@ -481,12 +507,15 @@ func TestIpsCallsWarp(t *testing.T) {
 	if m = udpOuts(root); m["xo-ips-wg-gb-udp"] != ipsBlock || m["xo-ips-psi-ca-uudp"] != ipsBlock {
 		t.Fatalf("block mode: %v", m)
 	}
+	if root.Has("observatory") || asMap(root.Get("routing")).Has("balancers") || hasOutbound(root, ipsLB+"wg-gb") {
+		t.Fatalf("block mode must drop balancers/observatory/loopbacks")
+	}
 	// WARP turned off again (hook runs after setWarpParts): block
 	setIpsParts(root, p)
 	setWarpParts(root, &WarpSettings{On: false})
 	setIpsParts(root, p)
 	m = udpOuts(root)
-	if m["xo-ips-wg-gb-udp"] != ipsBlock || strings.Contains(obTags(root), warpOut+",") || hasOutbound(root, warpOut) {
+	if m["xo-ips-wg-gb-udp"] != ipsBlock || strings.Contains(obTags(root), warpOut+",") || hasOutbound(root, warpOut) || root.Has("observatory") {
 		t.Fatalf("after warp off: %v %s", m, obTags(root))
 	}
 	for k, v := range m {

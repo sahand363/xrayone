@@ -285,7 +285,21 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 	if p != nil && p.Calls == ipsCallsWarp && hasOutbound(root, warpOut) {
 		udpOut = warpOut
 	}
-	needBlock := len(dead) > 0
+	// In WARP mode each exit's UDP goes through a balancer that follows the
+	// exit's health: its only member is a loopback outbound whose TCP (the
+	// observatory's probe) goes through the exit and whose UDP goes to
+	// WARP. When the probe through the exit fails, the balancer has no live
+	// member and uses its fallback, the blackhole; when the exit answers
+	// again, UDP goes back to WARP. No config rewrite or restart per flap.
+	var udpBal []string // exits whose UDP rules point to a balancer
+	if udpOut == warpOut {
+		for _, id := range used {
+			if len(ins[id]) > 0 || len(users[id]) > 0 {
+				udpBal = append(udpBal, id)
+			}
+		}
+	}
+	needBlock := len(dead) > 0 || len(udpBal) > 0
 	for _, id := range used {
 		out := ipsPrefix + id
 		dns := ipsResolver(id)
@@ -300,9 +314,13 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 			needBlock = true
 		}
 	}
+	for _, id := range udpBal {
+		obs = append(obs, om("tag", ipsLB+id, "protocol", "loopback", "settings", om("inboundTag", ipsLB+id)))
+	}
 	if needBlock {
 		obs = append(obs, om("tag", ipsBlock, "protocol", "blackhole", "settings", om()))
 	}
+	ipsSetObservatory(root, udpBal)
 	if obs == nil {
 		obs = []any{}
 	}
@@ -322,14 +340,46 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 			rest = append(rest, v)
 		}
 	}
+	var bals []any
+	for _, v := range asArr(rt.Get("balancers")) {
+		if !mine(asStr(asMap(v).Get("tag"))) {
+			bals = append(bals, v)
+		}
+	}
+	for _, id := range udpBal {
+		bals = append(bals, om("tag", ipsUBal+id, "selector", []any{ipsLB + id},
+			"strategy", om("type", "random"), "fallbackTag", ipsBlock))
+	}
+	if len(bals) > 0 {
+		rt.Set("balancers", bals)
+	} else {
+		rt.Delete("balancers")
+	}
+	// UDP rule of an exit: its balancer in WARP mode, else the blackhole
+	udpRule := func(tag, key string, val []any, id string) *OMap {
+		r := om("type", "field", "ruleTag", tag, key, val, "network", "udp")
+		if udpOut == warpOut {
+			r.Set("balancerTag", ipsUBal+id)
+		} else {
+			r.Set("outboundTag", ipsBlock)
+		}
+		return r
+	}
 	var ours []any
+	// loopback re-entry first: it keeps the client's user, so it must be
+	// matched before the per-user rules (or UDP would loop)
+	for _, id := range udpBal {
+		ours = append(ours,
+			om("type", "field", "ruleTag", ipsLB+id+"-u", "inboundTag", []any{ipsLB + id}, "network", "udp", "outboundTag", warpOut),
+			om("type", "field", "ruleTag", ipsLB+id+"-t", "inboundTag", []any{ipsLB + id}, "outboundTag", ipsPrefix+id))
+	}
 	// extra client configs first: they sit on inbounds that may use
 	// another exit
 	for _, id := range used {
 		if u := users[id]; len(u) > 0 {
 			ours = append(ours,
 				om("type", "field", "ruleTag", ipsPrefix+id+"-udns", "user", u, "network", "udp", "port", "53", "outboundTag", ipsDNS+id),
-				om("type", "field", "ruleTag", ipsPrefix+id+"-uudp", "user", u, "network", "udp", "outboundTag", udpOut),
+				udpRule(ipsPrefix+id+"-uudp", "user", u, id),
 				om("type", "field", "ruleTag", ipsPrefix+id+"-user", "user", u, "outboundTag", ipsPrefix+id))
 		}
 	}
@@ -338,7 +388,7 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 		if in := ins[id]; len(in) > 0 {
 			ours = append(ours,
 				om("type", "field", "ruleTag", ipsPrefix+id+"-dns", "inboundTag", in, "network", "udp", "port", "53", "outboundTag", ipsDNS+id),
-				om("type", "field", "ruleTag", ipsPrefix+id+"-udp", "inboundTag", in, "network", "udp", "outboundTag", udpOut),
+				udpRule(ipsPrefix+id+"-udp", "inboundTag", in, id),
 				om("type", "field", "ruleTag", ipsPrefix+id+"-in", "inboundTag", in, "outboundTag", ipsPrefix+id))
 		}
 	}
@@ -353,7 +403,42 @@ func setIpsParts(root *OMap, p *IpsSettings) {
 	rt.Set("rules", ipsInsert(rest, ours))
 }
 
-const ipsCallsWarp = "warp"
+const (
+	ipsCallsWarp = "warp"
+	ipsLB        = "xo-ips-lb-" // loopback outbound (and its inbound tag) of an exit's UDP
+	ipsUBal      = "xo-ips-ub-" // balancer for an exit's UDP: WARP while the exit is up, else block
+	ipsProbeURL  = "https://www.google.com/generate_204"
+	ipsProbeIntv = "15s"
+)
+
+// ipsSetObservatory keeps the observatory probing the exits whose UDP uses
+// a balancer (prefix selectors of anyone else are kept). With no subjects
+// left the observatory is removed when it was only ours.
+func ipsSetObservatory(root *OMap, ids []string) {
+	o := asMap(root.Get("observatory"))
+	var keep []any
+	if o != nil {
+		for _, v := range asArr(o.Get("subjectSelector")) {
+			if !strings.HasPrefix(asStr(v), ipsPrefix) {
+				keep = append(keep, v)
+			}
+		}
+	}
+	subj := append([]any{}, keep...)
+	for _, id := range ids {
+		subj = append(subj, ipsLB+id)
+	}
+	if len(subj) == 0 {
+		root.Delete("observatory")
+		return
+	}
+	if o == nil || len(keep) == 0 {
+		o = om("subjectSelector", subj, "probeUrl", ipsProbeURL, "probeInterval", ipsProbeIntv, "enableConcurrency", true)
+	} else {
+		o.Set("subjectSelector", subj)
+	}
+	root.Set("observatory", o)
+}
 
 // hasOutbound: root has an outbound with this tag.
 func hasOutbound(root *OMap, tag string) bool {
