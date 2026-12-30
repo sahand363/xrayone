@@ -225,6 +225,10 @@ func runMenu(dir string) {
 			if strings.HasPrefix(st.Cfg.Listen, "127.0.0.1") {
 				host = "127.0.0.1"
 			}
+			if strconv.Itoa(p) != cur {
+				// middle servers learn the new port at their next heartbeat on the old one
+				st.Cfg.PrevListen, st.Cfg.PrevListenUntil = st.Cfg.Listen, time.Now().Add(prevListenFor).Unix()
+			}
 			st.Cfg.Listen = fmt.Sprintf("%s:%d", host, p)
 			saveAndRestart(st)
 		case "3":

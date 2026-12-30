@@ -545,6 +545,11 @@ func agentRun() {
 				st.Token = br.Token
 				_ = saveAgent(st)
 			}
+			if p := br.Panel; p != "" && p != st.Join.Panel && localPanelURL(p) {
+				fmt.Printf("the panel moved: %s -> %s\n", st.Join.Panel, p)
+				st.Join.Panel = p
+				_ = saveAgent(st)
+			}
 			agentStartTest(br.Test, st) // a manual tunnel test, in the background
 			agentStartRCheck(br.RCheck, st)
 			agentCarriers(br.Carriers, st)

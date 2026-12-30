@@ -47,18 +47,23 @@ type ClientMeta struct {
 }
 
 type PanelConfig struct {
-	Listen     string `json:"listen"`
-	BasePath   string `json:"basePath"`
-	User       string `json:"user"`
-	PassHash   string `json:"passHash"`
-	PublicHost string `json:"publicHost"`
-	SubBase    string `json:"subBase"`
-	Domain     string `json:"domain"`
-	CertFile   string `json:"certFile"`
-	KeyFile    string `json:"keyFile"`
-	Managed    bool   `json:"managed"` // certificate issued and renewed by XRay One
-	AcmeEmail  string `json:"acmeEmail"`
-	LiveOff    bool   `json:"liveOff,omitempty"` // no live per-inbound/client speed reads
+	Listen string `json:"listen"`
+	// the panel's previous address after a port change: middle servers still
+	// beat there until they learn the new one, so it keeps answering their
+	// /api/agent/ calls on 127.0.0.1 until PrevListenUntil
+	PrevListen      string `json:"prevListen,omitempty"`
+	PrevListenUntil int64  `json:"prevListenUntil,omitempty"`
+	BasePath        string `json:"basePath"`
+	User            string `json:"user"`
+	PassHash        string `json:"passHash"`
+	PublicHost      string `json:"publicHost"`
+	SubBase         string `json:"subBase"`
+	Domain          string `json:"domain"`
+	CertFile        string `json:"certFile"`
+	KeyFile         string `json:"keyFile"`
+	Managed         bool   `json:"managed"` // certificate issued and renewed by XRay One
+	AcmeEmail       string `json:"acmeEmail"`
+	LiveOff         bool   `json:"liveOff,omitempty"` // no live per-inbound/client speed reads
 	// subscription mirrors (submirror.go): more addresses shown with each
 	// subscription, and a subscription-only listener (for Cloudflare)
 	SubExtra   string `json:"subExtra,omitempty"`   // comma-separated base addresses

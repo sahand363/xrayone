@@ -140,12 +140,14 @@ func serve(dir string) {
 				go app.renewLoop(dir)
 			}
 			srv.Handler = app.Routes()
+			app.prevListenServe(srv.Handler, srv.TLSConfig)
 			log.Printf("XRay One %s on %s", version, app.PanelURL())
 			log.Fatal(srv.ListenAndServeTLS("", ""))
 		}
 		log.Printf("certificate %s not found, serving plain HTTP", cfg.CertFile)
 	}
 	srv.Handler = app.Routes()
+	app.prevListenServe(srv.Handler, nil)
 	log.Printf("XRay One %s on %s", version, app.PanelURL())
 	log.Fatal(srv.ListenAndServe())
 }

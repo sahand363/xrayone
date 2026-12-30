@@ -660,6 +660,9 @@ func (a *App) applyTunnelConfig(root *OMap) error {
 	if p, err := strconv.Atoi(strings.TrimPrefix(portOf(a.store.Cfg.Listen), ":")); err == nil {
 		ports[p] = true
 	}
+	if p := a.prevPanelPort(); p > 0 { // middle servers still on the old panel address
+		ports[p] = true
+	}
 	for i, v := range asArr(root.Get("inbounds")) {
 		x := asMap(v)
 		if x == nil || len(tmap[inboundID(x, i)]) == 0 {
@@ -1575,6 +1578,7 @@ type beatResp struct {
 	Snap     string          `json:"snap,omitempty"`     // hash of this panel's backup: keep a copy (0.24.0+)
 	WantSnap bool            `json:"wantSnap,omitempty"` // empty panel: hand over the copy of the old one (0.24.0+)
 	DD       []ddProbe       `json:"dd,omitempty"`       // direct download addresses to check from there (1.1.1+)
+	Panel    string          `json:"panel,omitempty"`    // the panel's address as seen from there: follow it after a port change
 }
 
 func (a *App) handleBeat(w http.ResponseWriter, r *http.Request) {
@@ -1725,6 +1729,7 @@ func (a *App) handleBeat(w http.ResponseWriter, r *http.Request) {
 		go a.refreshTunnelInbounds()
 	}
 	cfg := relayXrayConfig(a.joinFor(srv), fwd, srv.CtlPort, a.revFor(srv))
+	resp.Panel = a.panelLocalURL()
 	if revCapable(srv) {
 		resp.Domain = srv.Domain
 	}
