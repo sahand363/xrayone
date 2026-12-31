@@ -65,6 +65,11 @@ type agentState struct {
 	// subscription mirror (submirror.go)
 	SubDomain string `json:"subDomain,omitempty"`
 	SubPort   int    `json:"subPort,omitempty"`
+	// flap.go: moved off FlapFrom (a way, "" the admin's method) at FlapAt
+	// because it kept stalling; tried again after flapStay
+	FlapOn   bool   `json:"flapOn,omitempty"`
+	FlapFrom string `json:"flapFrom,omitempty"`
+	FlapAt   int64  `json:"flapAt,omitempty"`
 }
 
 // revertPending puts the previous wanted config back.
@@ -341,9 +346,20 @@ func agentRun() {
 	// heartbeats and a short one while searching
 	cl, clShort := client(st.Ctl, 75*time.Second), client(st.Ctl, 20*time.Second)
 	rv, rvShort := client(st.Ctl+1, 75*time.Second), client(st.Ctl+1, 12*time.Second)
+	// after the relay changes way, connections opened on the old one are dead:
+	// drop them, or the first heartbeat on the new way fails for nothing
+	idle := []*http.Client{cl, clShort, rv, rvShort}
+	lastRoute := ""
 	startSubMirror(st, client(st.Ctl, 15*time.Second), client(st.Ctl+1, 15*time.Second))
 	probeDirect := false // just left the reverse path: one short, unheld try
+	// every data test opens a new connection: a path that lets an old one
+	// live but stalls new ones is what users hit
 	clProbe := client(st.Ctl, probeLimit)
+	if tr, ok := clProbe.Transport.(*http.Transport); ok {
+		tr.DisableKeepAlives = true
+	}
+	var win healthWin
+	var flapLast time.Time
 	var probeAt time.Time
 	probeFails := 0
 	every := beatEvery
@@ -375,6 +391,12 @@ func agentRun() {
 			_ = saveAgent(st)
 		}
 		rc.route = routeOf(st)
+		if rc.route != lastRoute {
+			for _, c := range idle {
+				c.CloseIdleConnections()
+			}
+			lastRoute = rc.route
+		}
 		if time.Since(ipAt) > time.Hour || ip == "" {
 			if v := publicIP(); v != "" {
 				ip = v
@@ -416,6 +438,9 @@ func agentRun() {
 		}
 		wasPending := st.PendingAt > 0
 		resting := !sr.active && time.Now().Before(sr.cool)
+		// something failed lately: short heartbeats, so a stall shows in 20 s
+		// and not after a 75 s held one
+		shaky := win.bad(flapWindow) > 0
 		var br *beatResp
 		reached, ferr := false, "resting"
 		if !resting {
@@ -423,23 +448,33 @@ func agentRun() {
 			if st.Mode == "rev" {
 				c = rv
 			}
-			if fails > 0 || probeDirect {
+			if fails > 0 || probeDirect || shaky {
 				c = clShort
 				if st.Mode == "rev" {
 					c = rvShort
 				}
 			}
-			br, reached, ferr = sendBeat(c, st, mkReq(st.Mode, fails == 0 && !probeDirect))
+			br, reached, ferr = sendBeat(c, st, mkReq(st.Mode, fails == 0 && !probeDirect && !shaky))
 			if br != nil {
 				sniUsePend = nil // the main server has counted it
+			}
+			if !reached || br != nil { // an HTTP error from the panel is not the path's fault
+				win.add(br != nil)
 			}
 			probeDirect = false
 		}
 		// the heartbeat got through; does real traffic? (see dataprobe.go)
 		probeBad := false
-		if br != nil && st.Mode != "rev" && st.Token != "" && (sr.active || fails > 0 || time.Since(probeAt) > probeEvery) {
+		pEvery := probeEvery
+		if shaky {
+			pEvery = flapProbe
+		}
+		if br != nil && st.Mode != "rev" && st.Token != "" && (sr.active || fails > 0 || time.Since(probeAt) > pEvery) {
 			probeAt = time.Now()
-			if ok, msg := agentProbe(clProbe, st); ok {
+			t0 := time.Now()
+			ok, msg := agentProbe(clProbe, st)
+			win.add(ok && time.Since(t0) < flapSlow)
+			if ok {
 				probeFails = 0
 			} else {
 				probeFails++
@@ -457,6 +492,26 @@ func agentRun() {
 					probeAt = time.Time{} // test again next round
 				}
 			}
+		}
+		// the path keeps stalling though no check failed twice in a row: move
+		// (GRE first, then UDP); see flap.go
+		flapNow := false
+		if br != nil && !sr.active && st.Mode != "rev" && st.PendingAt == 0 && len(ways) > 1 &&
+			time.Since(flapLast) > flapGap && win.bad(flapWindow) >= flapBad {
+			fmt.Printf("the path keeps stalling (%d bad checks in %v): moving to another way\n", win.bad(flapWindow), flapWindow)
+			br, reached, ferr, probeBad, flapNow = nil, false, "path keeps stalling", true, true
+		}
+		// back on the way we left after flapStay, if this one is calm now
+		if br != nil && st.FlapOn && !sr.active && st.Mode != "rev" && st.PendingAt == 0 &&
+			time.Since(time.Unix(st.FlapAt, 0)) > flapStay && win.bad(flapWindow) == 0 {
+			if st.FlapFrom == "" || contains(ways, st.FlapFrom) {
+				fmt.Printf("%v on the backup way: trying %s again\n", flapStay, orDefault(st.FlapFrom, "its own method"))
+				st.Via, st.Mode, st.ModeAt = st.FlapFrom, "", time.Now().Unix()
+				flapLast = time.Now()
+				win.reset()
+			}
+			st.FlapOn, st.FlapFrom, st.FlapAt = false, "", 0
+			_ = saveAgent(st)
 		}
 		// meanwhile the main server searches for us too: if a connection it
 		// opened is here, that path wins
@@ -493,9 +548,22 @@ func agentRun() {
 			}
 			canSearch := !reached && st.PendingAt == 0 && (len(ways) > 1 || wantHasRev())
 			switch {
+			case flapNow && canSearch:
+				if !st.FlapOn { // remember the first way we left, not a backup
+					st.FlapOn, st.FlapFrom = true, st.Via
+				}
+				st.FlapAt = time.Now().Unix()
+				sr = agentSearch{active: true, ways: flapOrder(ways, st.Via)}
+				sr.step(&st)
+				flapLast = time.Now()
+				win.reset()
+				next = searchGap
 			case !canSearch:
-				// self-heal: restart the relay after 3 failures in a row
-				if fails > 0 && fails%3 == 0 {
+				// self-heal: restart the relay after 3 failures in a row, only
+				// when the panel is really out of reach (an HTTP error means the
+				// tunnel works) and not while a new method is on trial; each
+				// restart cuts every user's connection
+				if fails > 0 && fails%3 == 0 && !reached && st.PendingAt == 0 {
 					_, _ = run(30*time.Second, "systemctl", "restart", agentRelay)
 				}
 			case resting:
@@ -523,6 +591,9 @@ func agentRun() {
 		} else {
 			if fails > 0 {
 				fmt.Printf("connected again (%s)\n", pathName(st))
+			}
+			if sr.active { // the failures were the ways that did not work, not this one
+				win.reset()
 			}
 			fails, sr = 0, agentSearch{}
 			if br.Domain != "" && !certBusy && needCert(st, br.Domain) {
@@ -589,6 +660,7 @@ func agentRun() {
 						probeDirect = true
 					}
 					st.Via = ""
+					st.FlapOn, st.FlapFrom, st.FlapAt = false, "", 0 // the admin's pick wins
 					_ = saveAgent(st)
 					rc.failed = ""
 					newCfg = true
