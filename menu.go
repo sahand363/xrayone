@@ -503,7 +503,7 @@ func coreInstallCLI(v string) {
 			fmt.Println("Latest Xray:", v)
 		}
 	}
-	line := "curl -fsSL " + installScript + " -o /tmp/xray-install.sh && bash /tmp/xray-install.sh install"
+	line := "curl -fsSL " + installScript + " -o /tmp/xray-install.sh && bash /tmp/xray-install.sh install" + installFlags()
 	if v != "" {
 		line += " --version " + v
 	}

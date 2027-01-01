@@ -72,7 +72,13 @@ func agentCarriers(sp *carrierSpec, st agentState) {
 			bin, err := agentCarrierBin(st, "backhaul")
 			if err == nil {
 				conf := filepath.Join(dir, "backhaul.toml")
-				err = ensureUnit(instName("xo-bhs"), unitFor("xray-one Backhaul server", bin, conf), conf, bhServerConf(sp.BH))
+				var crt, key string
+				if bhTLS(sp.BH.Proto) {
+					crt, key, err = bhCert(dir)
+				}
+				if err == nil {
+					err = ensureUnit(instName("xo-bhs"), unitFor("xray-one Backhaul server", bin, conf), conf, bhServerConf(sp.BH, crt, key))
+				}
 			}
 			res[tunnelMethodBH] = errText(err)
 		} else {

@@ -280,6 +280,18 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 
 const installScript = "https://github.com/XTLS/Xray-install/raw/main/install-release.sh"
 
+// installFlags: the XTLS script stops "xray.service" whenever some unit name
+// holds the word xray (xray-one.service does) and a process named xray runs
+// (another panel's core). With no xray.service loaded that stop fails and the
+// install aborts, so skip the script's own stop/restart then; enableRestartCore
+// starts the new unit afterwards anyway.
+func installFlags() string {
+	if st, _ := run(5*time.Second, "systemctl", "show", "xray.service", "-p", "LoadState", "--value"); st != "loaded" {
+		return " --manually-restart-later"
+	}
+	return ""
+}
+
 // StartCoreJob installs or updates Xray with the official XTLS script.
 // The script keeps the existing config.json, so updating never touches it.
 func (j *Job) StartCoreJob(action, version string) bool {
@@ -294,7 +306,7 @@ func (j *Job) StartCoreJob(action, version string) bool {
 		if version == "" {
 			version = latestXrayTag()
 		}
-		cmdline := "set -e; curl -fsSL " + installScript + " -o /tmp/xray-install.sh; bash /tmp/xray-install.sh install"
+		cmdline := "set -e; curl -fsSL " + installScript + " -o /tmp/xray-install.sh; bash /tmp/xray-install.sh install" + installFlags()
 		if version != "" {
 			cmdline += " --version " + version
 		}

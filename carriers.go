@@ -13,7 +13,8 @@ package main
 //             to 127.0.0.1:V here. Protocol tcp, kcp, quic or websocket;
 //             optionally over the GRE link.
 //   Backhaul: the same with Backhaul (server there, client here); tcpmux,
-//             tcp, wsmux or ws; optionally over the GRE link.
+//             tcp, wsmux, ws, wssmux or wss (TLS, self-signed); optionally
+//             over the GRE link.
 //   SSH:      a small SSH server built into the agent; this server logs in
 //             with its own key and asks for a remote forward of 127.0.0.1:L
 //             (traffic looks like plain SSH). No extra program.
@@ -22,9 +23,16 @@ package main
 // sides, so a switch is instant.
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -52,7 +60,7 @@ const (
 var carrierLocal = map[string]int{tunnelMethodFRP: 10887, tunnelMethodBH: 10888, tunnelMethodSSH: 10889}
 
 var frpProtos = []string{"tcp", "kcp", "quic", "websocket"}
-var bhProtos = []string{"tcpmux", "tcp", "wsmux", "ws"}
+var bhProtos = []string{"tcpmux", "tcp", "wsmux", "ws", "wssmux", "wss"}
 
 // allMethods: every method of the rotating tunnel, in card order.
 var allMethods = []string{tunnelMethodWS, tunnelMethodXHTTP, tunnelMethodRT, tunnelMethodDR, tunnelMethodWG, tunnelMethodKCP, tunnelMethodHY,
@@ -553,7 +561,12 @@ remotePort = %d
 `, host, sp.Port, sp.Token, sp.Proto, name, target, sp.Local)
 }
 
-func bhServerConf(sp *bhSpec) string {
+// bhServerConf: tlsCert/tlsKey are used only by the TLS transports (wss, wssmux).
+func bhServerConf(sp *bhSpec, tlsCert, tlsKey string) string {
+	tls := ""
+	if bhTLS(sp.Proto) {
+		tls = fmt.Sprintf("tls_cert = %q\ntls_key = %q\n", tlsCert, tlsKey)
+	}
 	return fmt.Sprintf(`[server]
 bind_addr = "0.0.0.0:%d"
 transport = %q
@@ -566,8 +579,51 @@ mux_con = 8
 sniffer = false
 web_port = 0
 log_level = "warn"
-ports = ["127.0.0.1:%d=127.0.0.1:%d"]
-`, sp.Port, sp.Proto, sp.Token, sp.Local, sp.Target)
+%sports = ["127.0.0.1:%d=127.0.0.1:%d"]
+`, sp.Port, sp.Proto, sp.Token, tls, sp.Local, sp.Target)
+}
+
+func bhTLS(proto string) bool { return proto == "wss" || proto == "wssmux" }
+
+// bhCert: a self-signed certificate for the Backhaul TLS transports, made once
+// in dir. The Backhaul client does not check it; TLS here is only to encrypt
+// and to look like HTTPS.
+func bhCert(dir string) (certPath, keyPath string, err error) {
+	certPath, keyPath = filepath.Join(dir, "bh-cert.pem"), filepath.Join(dir, "bh-key.pem")
+	if _, e1 := os.Stat(certPath); e1 == nil {
+		if _, e2 := os.Stat(keyPath); e2 == nil {
+			return certPath, keyPath, nil
+		}
+	}
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: "www.microsoft.com"},
+		DNSNames:     []string{"www.microsoft.com"},
+		NotBefore:    time.Now().Add(-24 * time.Hour),
+		NotAfter:     time.Now().AddDate(10, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+	if err != nil {
+		return "", "", err
+	}
+	kb, err := x509.MarshalECPrivateKey(k)
+	if err != nil {
+		return "", "", err
+	}
+	_ = os.MkdirAll(dir, 0o700)
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+		return "", "", err
+	}
+	return certPath, keyPath, nil
 }
 
 func bhClientConf(host string, sp *bhSpec) string {
