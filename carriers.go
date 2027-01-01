@@ -51,6 +51,7 @@ const (
 	tunnelTagGRE    = "xo-tunnel-gre" // VLESS on 10.78.0.1, reached through GRE
 	greMain         = "10.78.0.1"     // this server inside every GRE link
 	greNet          = "10.78.0."      // middle servers: .N (N = their WireGuard number)
+	greKey          = "30855"         // GRE key on every xo-gre link (see greLink)
 	agentCarrierVer = "0.9.0"
 	frpVer          = "0.72.0"
 	bhVer           = "v0.7.2"
@@ -380,12 +381,15 @@ func listensOn(root *OMap, ip string) bool {
 // peer theirs ("" addr: this server, whose address lives on lo).
 func greLink(dev, remote, addr, peer string) error {
 	out, _ := run(5*time.Second, "ip", "-d", "link", "show", "dev", dev)
-	if out == "" || !strings.Contains(out, "remote "+remote+" ") {
+	// keyed (both sides, same key): another keyless GRE tunnel between the same
+	// two IPs (another tunnel tool) would otherwise take every GRE packet, and
+	// ours would get nothing. A link made by an older version (no key) is remade.
+	if out == "" || !strings.Contains(out, "remote "+remote+" ") || !strings.Contains(out, " ikey ") {
 		if out != "" {
 			greDrop(dev) // and the firewall rules of its old remote
 		}
 		_, _ = run(5*time.Second, "modprobe", "ip_gre")
-		if o, err := run(5*time.Second, "ip", "tunnel", "add", dev, "mode", "gre", "remote", remote, "ttl", "255"); err != nil {
+		if o, err := run(5*time.Second, "ip", "tunnel", "add", dev, "mode", "gre", "remote", remote, "ttl", "255", "key", greKey); err != nil {
 			return fmt.Errorf("GRE: %s", orDefault(o, err.Error()))
 		}
 	}
